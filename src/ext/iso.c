@@ -11,7 +11,7 @@
 #ifdef _WIN32
 #include <direct.h>
 #include <io.h>
-#define mkdir _mkdir
+#define mkdir(path, mode) _mkdir(path)
 #define access _access
 #else
 #include <unistd.h>
