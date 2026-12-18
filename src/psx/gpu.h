@@ -2,6 +2,7 @@
 #define _GPU_H_
 
 #include "common.h"
+#include <LIBGTE.H>
 #include <LIBGPU.H>
 
 typedef struct {
@@ -24,5 +25,17 @@ typedef struct {
   gfx_context c1;
   gfx_context c2;
 } gfx_context_db; /* double buffered context */
+
+int GpuFillDisplay(void);
+void GpuInit(void);
+int GpuKill(void);
+int GpuSetupPrims(void);
+void GpuResetPrims(gfx_context *gc);
+void **GpuGetPrimsTail(void);
+void GpuSwapBuffers(void);
+void GpuDrawRect(int x, int y, int w, int h, int r, int g, int b);
+void GpuDrawOverlay(int brightness);
+int GpuRoundTicks(int ticks);
+void GpuUpdate(void);
 
 #endif /* _GPU_H_ */

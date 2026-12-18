@@ -1,5 +1,33 @@
 cmake_minimum_required(VERSION 3.20)
-project(c1 LANGUAGES C CXX)
+
+# Option to build for PS1
+option(PSX "Build for PS1" OFF)
+
+if(NOT PSX)
+    project(c1 LANGUAGES C CXX)
+else()
+    # Establish PSX toolchain and source ISO paths
+    set(PSX_TOOLCHAIN "${CMAKE_SOURCE_DIR}/psx" CACHE PATH "PSX toolchain directory")
+    set(PSX_SOURCE_ISO "" CACHE FILEPATH "Source Crash Bandicoot ISO-9660 disc image")
+    set(PSX_LINK_DEPENDS lib/crt0.o ld/nooverlay.ld ld/ps-exe.ld)
+    set(PSX_TOOL_DEPENDS bin/psx-gcc bin/mips-gcc bin/mips-objcopy bin/pack-iso.sh runtime/startup.c ${PSX_LINK_DEPENDS})
+    list(TRANSFORM PSX_LINK_DEPENDS PREPEND "${PSX_TOOLCHAIN}/")
+    list(TRANSFORM PSX_TOOL_DEPENDS PREPEND "${PSX_TOOLCHAIN}/")
+    
+    # Ensure all required PSX toolchain files exist
+    foreach(file IN LISTS PSX_TOOL_DEPENDS)
+        if(NOT EXISTS "${file}")
+            message(FATAL_ERROR "PSX toolchain not found or incomplete at '${PSX_TOOLCHAIN}'
+                    (missing '${file}'). Run psx/setup-toolchain.sh first or set PSX_TOOLCHAIN to an existing toolchain.")
+        endif()
+    endforeach()
+
+    # Set the compiler and project for PSX build
+    set(CMAKE_SYSTEM_NAME Generic)
+    set(CMAKE_C_COMPILER "${PSX_TOOLCHAIN}/bin/psx-gcc" CACHE FILEPATH "" FORCE)
+    set(CMAKE_ASM_COMPILER "${PSX_TOOLCHAIN}/bin/psx-gcc" CACHE FILEPATH "" FORCE)
+    project(c1 LANGUAGES C ASM)
+endif()
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -11,8 +39,12 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
 endif()
 
+if(NOT PSX)
 # Option to enable game extensions
 option(CFLAGS_EXTENSIONS "Enable game extensions" ON)
+
+# Option to enable experimental prototype level support
+option(CFLAGS_PROTO_APR08 "Enable experimental April 1996 prototype level conversion" ON)
 
 # Option to build dependencies
 option(BUILD_DEPS "Build dependencies if not found" OFF)
@@ -22,6 +54,9 @@ option(BUILD_SHARED_LIBS "Build shared libraries" OFF)
 
 if(CFLAGS_EXTENSIONS)
     add_compile_definitions(CFLAGS_EXTENSIONS)
+endif()
+if(CFLAGS_PROTO_APR08)
+    add_compile_definitions(CFLAGS_PROTO_APR08)
 endif()
 
 # Compiler flags
@@ -72,6 +107,17 @@ if(WIN32)
     endif()
 endif()
 
+else()
+add_compile_definitions(PSX)
+add_compile_options($<$<COMPILE_LANGUAGE:C>:-fplan9-extensions> 
+                    -Wall -Wextra -Wno-unused-parameter -Wno-unused-function
+                    -Wno-missing-braces -Wno-implicit-fallthrough -Wno-maybe-uninitialized
+                    -Wno-array-bounds -Wno-strict-aliasing -Wno-dangling-else
+                    -fno-strict-aliasing -O2
+                    $<$<COMPILE_LANGUAGE:ASM>:-Wa,--fatal-warnings>)
+endif()
+
+if(NOT PSX)
 include(FetchContent)
 
 find_package(OpenGL REQUIRED)
@@ -379,35 +425,47 @@ else()
         ${fluidsynth_BINARY_DIR}/include
     )
 endif()
+else()
+set(PSYQ_LIBRARIES gte gs snd spu cd pad card)
+endif()
 
 # Core source files
 file(GLOB C1_CORE_SOURCES
     "src/*.c"
 )
 
+add_library(c1core STATIC
+    ${C1_CORE_SOURCES}
+)
+
+target_include_directories(c1core PUBLIC 
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+)
+
+if(NOT PSX)
+
 # PC source files
 file(GLOB_RECURSE C1_PC_SOURCES
     "src/pc/*.c"
 )
 
-# Utility source files
-file(GLOB_RECURSE C1_UTIL_SOURCES
-    "src/util/*.c"
-)
-
-add_library(c1core STATIC
-    ${C1_CORE_SOURCES}
-    ${C1_UTIL_SOURCES}
-)
-
 if(CFLAGS_EXTENSIONS)
-    file(GLOB_RECURSE C1_EXT_SOURCES "src/ext/*.c")
-    target_sources(c1core PRIVATE ${C1_EXT_SOURCES})
+    # Utility source files
+    file(GLOB_RECURSE C1_UTIL_SOURCES
+        "src/util/*.c"
+    )
+    # Extension source files
+    file(GLOB_RECURSE C1_EXT_SOURCES 
+        "src/ext/*.c"
+    )
+    if(NOT CFLAGS_PROTO_APR08)
+        list(FILTER C1_EXT_SOURCES EXCLUDE REGEX "/apr08/")
+    endif()
+    target_sources(c1core PRIVATE 
+        ${C1_UTIL_SOURCES} 
+        ${C1_EXT_SOURCES}
+    )
 endif()
-
-target_include_directories(c1core PUBLIC
-    "${CMAKE_CURRENT_SOURCE_DIR}/src"
-)
 
 target_link_libraries(c1core PUBLIC cimgui)
 
@@ -460,4 +518,57 @@ target_link_libraries(c1 PRIVATE
 
 if(UNIX AND NOT APPLE)
     target_link_libraries(c1 PRIVATE m pthread dl)
+endif()
+
+else()
+
+# PSX source files
+file(GLOB C1_PSX_SOURCES 
+     "src/psx/*.c"
+     "src/psx/r3000a.s"
+     "${PSX_TOOLCHAIN}/runtime/startup.c"
+)
+list(REMOVE_ITEM C1_PSX_SOURCES 
+     "${CMAKE_SOURCE_DIR}/src/psx/r3000a.c"
+)
+
+add_executable(c1-psx ${C1_PSX_SOURCES})
+set_target_properties(c1-psx PROPERTIES
+    OUTPUT_NAME c1
+    SUFFIX .elf
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    LINK_DEPENDS "${PSX_LINK_DEPENDS}"
+)
+
+# Convert ELF to PS-EXE binary     
+add_custom_command(OUTPUT "${CMAKE_SOURCE_DIR}/c1.ps-exe"
+    COMMAND "${PSX_TOOLCHAIN}/bin/mips-objcopy" -O binary
+        "$<TARGET_FILE:c1-psx>" "c1.ps-exe"
+    DEPENDS c1-psx
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    VERBATIM
+)
+add_custom_target(psx-executable DEPENDS 
+    "${CMAKE_SOURCE_DIR}/c1.ps-exe"
+)
+
+# Pack PS-EXE into ISO
+add_custom_command(OUTPUT "${CMAKE_SOURCE_DIR}/c1.iso"
+    COMMAND bash "${PSX_TOOLCHAIN}/bin/pack-iso.sh"
+        ${PSX_SOURCE_ISO} "c1.ps-exe" "c1.iso"
+    DEPENDS "${CMAKE_SOURCE_DIR}/c1.ps-exe" "${PSX_TOOLCHAIN}/bin/pack-iso.sh"
+        ${PSX_SOURCE_ISO}
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    VERBATIM
+)
+add_custom_target(psx DEPENDS 
+    "${CMAKE_SOURCE_DIR}/c1.iso"
+)
+
+target_link_options(c1-psx PRIVATE -Wl,--wrap=main)
+target_link_libraries(c1-psx PRIVATE
+    c1core 
+    ${PSYQ_LIBRARIES} 
+    gcc
+)
 endif()

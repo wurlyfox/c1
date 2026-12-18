@@ -1,5 +1,7 @@
 #include "cdr.h"
 
+extern size_t strlen(const char *str);
+
 /* .sdata */
 char cd_name[8]           = "CD001"; /* 800564E0; gp[0x39] */
 char iso_dot_rec_name[4]  =     "."; /* 800564E8; gp[0x3B] */
@@ -13,8 +15,8 @@ static inline int CdReadSectors(int count, int sector_num, uint8_t *buf) {
   int res;
  
   CdIntToPos(sector_num, &loc);
-  CdControl(2, &loc, 0);
-  CdRead(count, buf, 128);
+  CdControl(CdlSetloc, (u_char*)&loc, 0);
+  CdRead(count, (u_long*)buf, CdlModeSpeed);
   res = CdReadSync(0, 0);
   return res;
 }
@@ -30,12 +32,12 @@ int CdReadFileSys() {
   buf = (uint8_t*)malloc(2048);
   res = CdReadSectors(1, 16, buf);
   /* 1b type 5b CD001 1b ver 2041b data */
-  if (!res || strncmp(buf+1, "CD001", 5)) {
+  if (res != 0 || strncmp((char*)buf+1, "CD001", 5)) {
     free(buf);
     return 0;
   }
   printf("reading file system\n");
-  sector_num = *((uint32_t*)(buf+0x8C)); /* location of the path table */
+  sector_num = *((int*)(buf+0x8C)); /* location of the path table */
   res = CdReadSectors(1, sector_num, buf);
   if (res != 0) {
     free(buf);
@@ -48,18 +50,18 @@ int CdReadFileSys() {
     if (ibuf >= buf+0x800) { break; }
     len = ibuf[0]; /* get length of directory name */
     if (len == 0) { break; }
-    memcpy(name, buf+8, len); /* get the directory name */
+    memcpy(name, ibuf+8, len); /* get the directory name */
     name[len] = 0;
-    sector_num = *((uint32_t*)(ibuf+2));
+    sector_num = *((int*)(ibuf+2));
     /* is it an S0, S1, S2, etc. dir? */
-    if (strlen(name) == 2 && (name[0] == 'S' || name[0] == 's')) 
-      dir_sec_nums[(name[1]-0xB0)>>2] = sector_num; /* map extended attribute to sector location */
+    if ((strlen(name) == 2) && (name[0] == 'S' || name[0] == 's'))
+      dir_sec_nums[(uint8_t)name[1]-'0'] = sector_num;
     ibuf += (8+len+(len&1)); /* get next directory identifier */
   }
   for (i=0;i<4;i++) {
     sector_num = dir_sec_nums[i];
     if (sector_num != -1) {
-      CdReadSectors(1, sector_num, buf); /* read records for this dir into the buffer */
+      res = CdReadSectors(1, sector_num, buf); /* read records for this dir into the buffer */
       if (res != 0) {
         free(buf);
         return 0;
@@ -67,10 +69,11 @@ int CdReadFileSys() {
     }
     ibuf = buf;
     for (ii=0;ii<64;ii++) {
+      if (ibuf >= buf+0x800) { break; }
       len = ibuf[0]; 
       if (len == 0) { break; }
-      sector_num = *((uint32_t*)(ibuf+2));   /* get sector location of directory record */
-      sector_len = *((uint32_t*)(ibuf+10));  /* get sector length of directory record */
+      sector_num = *((int*)(ibuf+2));
+      sector_len = *((int*)(ibuf+10));
       if (ii==0) { /* first directory record? */
         name[0] = iso_dot_rec_name[0]; /* name is always empty string, describing the "." entry */
         name[1] = iso_dot_rec_name[1];
@@ -95,6 +98,7 @@ int CdReadFileSys() {
         else /* filename is S*******.NSF or s*******.nsf */
           file_map[idx].nsf_num = (file_map[idx].nsf_num & 0xFF000000) | (sector_num & 0xFFFFFF); /* put sector num in table */
       }
+      ibuf += ibuf[0];
     }
   }
   free(buf);

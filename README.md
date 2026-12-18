@@ -2,7 +2,7 @@
 
 This is a decompilation and native PC port of the game *Crash Bandicoot* in C.
 
-The code is designed to compile for both PS1 and PC. At the moment only PC-specific code is working.
+The code is designed to compile for both PS1 and PC.
 
 ## Status ##
 
@@ -13,16 +13,15 @@ The game is mostly playable with only a small number of remaining [issues](doc/i
 
 ## Compiling ##
 
-C1 uses **CMake (3.20+)** for its build system. The game engine strictly relies on 32-bit pointer layouts and arithmetic; **only 32-bit (x86 / i686 / Win32) target binaries are currently supported.**
+C1 uses **CMake (3.20+)** for its build system. The game engine strictly relies on 32-bit pointer layouts and arithmetic; **only 32-bit (x86 / i686 / Win32) target binaries are currently supported for PC builds.**
 
 ### Linux (Ubuntu / Debian) ###
 
 A 32-bit multilib toolchain is required on 64-bit hosts. Ensure a multilib compiler toolchain is installed:
 ```bash
 sudo apt update
-sudo apt install cmake build-essential gcc-multilib g++-multilib
+sudo apt install cmake git build-essential gcc-multilib g++-multilib
 ```
-
 Then simply build the project:
 ```bash
 make
@@ -43,10 +42,26 @@ Ensure the **C++ Clang Compiler for Windows** component is installed via the Vis
 
 When building with pre-compiled packages (`BUILD_DEPS=OFF`), CMake automatically downloads pre-compiled 32-bit binaries for SDL2 and FluidSynth into `deps/`. On post-build, all runtime DLLs (SDL2, FluidSynth, and its companion GLib/Intl libraries) are staged directly alongside `c1.exe` in the root project folder.
 
+### PS1 Target ###
+
+Cross-compiling for PS1 is currently only supported on Linux. You will need to provide a distribution of the Psy-Q SDK and a Retail NTSC/PAL Crash Bandicoot ISO-9660 disc image. On Ubuntu/Debian, install the remaining prerequisites with:
+
+```bash
+sudo apt install cmake git build-essential gcc-mips-linux-gnu binutils-mips-linux-gnu zlib1g-dev xorriso
+```
+
+Then build the PS1 disc with:
+
+```bash
+make psx PSYQ_SDK="/path/to/psyq" PSX_SOURCE_ISO="/path/to/crash.iso"
+```
+`/path/to/psyq` is the Psy-Q SDK directory (containing `psx/include` and `psx/lib`) and `/path/to/crash.iso` is the source disc image containing the game assets. On the first run, this command prepares a PSX cross-compilation toolchain in `psx/`, which subsequent builds reuse. The build produces `c1.elf`, `c1.ps-exe`, and a bootable `c1.iso` (combining the new executable with the original disc assets) in the project root, leaving the source image unchanged.
+
 ### Dependencies Summary ###
 #### PC ####
 - C11 and C++17 compilers (GCC, Clang, or Clang-CL; `cl.exe` unsupported)
 - CMake 3.20 or newer
+- Git
 - OpenGL 2.0+
 - SDL 2 (2.30.x)
 - FluidSynth (2.3.x)
@@ -58,16 +73,28 @@ On Ubuntu/Debian, all dependencies can be pre-retrieved (as an optional step bef
   ```bash
   sudo dpkg --add-architecture i386
   sudo apt update
-  sudo apt install build-essential gcc-multilib g++-multilib libstdc++6:i386 libgl1-mesa-dev:i386 libsdl2-dev:i386 libfluidsynth-dev:i386
+  sudo apt install git build-essential gcc-multilib g++-multilib libstdc++6:i386 libgl1-mesa-dev:i386 libsdl2-dev:i386 libfluidsynth-dev:i386
   ```
 - **32-bit:**
   ```bash
-  sudo apt install cmake build-essential libstdc++6 libgl1-mesa-dev libsdl2-dev libfluidsynth-dev
+  sudo apt install cmake git build-essential libstdc++6 libgl1-mesa-dev libsdl2-dev libfluidsynth-dev
   ```
 
 #### PS1 ####
-*(Note: PS1 target build is currently non-functional)*
-- Psy-Q SDK
+- C11 and C++17 compilers (GCC)
+- MIPS cross-gcc (`mips-linux-gnu` by default)
+- CMake 3.20 or newer
+- Git
+- zlib development headers
+- `xorriso`
+- Psy-Q SDK (4.4.1)
+- A retail NTSC/PAL Crash Bandicoot ISO-9660 disc image.
+
+On Ubuntu/Debian, all but the last 2 dependencies can be retrieved by running:
+
+```bash
+sudo apt install cmake git build-essential gcc-mips-linux-gnu binutils-mips-linux-gnu zlib1g-dev xorriso
+```
 
 ### Build Options ###
 
@@ -76,20 +103,19 @@ The build system provides the following configuration toggles via CMake:
 | Option | Default | Description |
 | :--- | :--- | :--- |
 | `CFLAGS_EXTENSIONS` | `ON` | Enables game extensions and compiles sources in `src/ext/`. |
+| `CFLAGS_PROTO_APR08` | `ON` | Enables experimental April 1996 prototype stream support. |
 | `BUILD_DEPS` | `OFF` | When `OFF`, searches locally or automatically downloads/installs pre-compiled libraries (APT multiarch on Linux, pre-compiled packages on Windows). When `ON`, fetches and compiles SDL2 and FluidSynth from source via FetchContent. |
 | `BUILD_SHARED_LIBS` | `OFF` | When building dependencies from source (`BUILD_DEPS=ON`), controls whether dependencies are built as shared DLLs/SOs or static libraries. |
+| `PSX` | `OFF` | Builds the PS1 version instead of the PC version. **None of the other options are supported when this option is enabled.** |
 
 ## Running ##
 
-To run C1, ensure the asset files are present, then execute the binary from the root project directory:
+To run C1, simply execute the binary from the root project directory:
 
 - **Linux:** `./c1`
 - **Windows:** `c1.exe`
 
-Asset files (`.NSD` and `.NSF`) from a *Crash Bandicoot* PS1 game disc are required:
-1. Locate the files in the `/S0`, `/S1`, `/S2`, and `/S3` directories on the game disc.
-2. Copy all `.NSD` and `.NSF` files into the local `streams/` directory.
-3. Rename all copied asset filenames from uppercase (`S00000%%.NS[F,D]`) to lowercase (`s00000%%.ns[f,d]`).
+Asset files (`.NSD` and `.NSF`) from an NTSC/PAL *Crash Bandicoot* PS1 game disc are required to run the game. If these files are not present in the `streams/` directory, the game will prompt for an ISO-9660 disc image from which they can be imported. Alternatively, one can manually copy the files from the `S0/`, `S1/`, `S2/`, and `S3/` directories on the game disc into `streams/` and rename them to lowercase (`s00000%%.ns[f,d]`).
 
 The game is hardcoded to boot into level `25` (title sequence and main menu screen(s)) by default. To select a different boot level, adjust `LID_BOOTLEVEL` in `src/common.h` and recompile.
 
@@ -130,6 +156,8 @@ Note that further documentation can be found in the `doc` directory.
 │   ├── funcs.md             # function descriptions
 │   ├── files.md             # detailed file descriptions (incomplete)
 │   └── memmap.xlsx          # memory map
+├── psx                      # psx toolchain
+│   └── setup-toolchain.sh   # toolchain setup script
 ├── src                      # source code
 │   ├── formats              # entry [item] formats
 │   │   ├── cvtx.h           # cvtx type entry item formats
@@ -191,16 +219,24 @@ Note that further documentation can be found in the `doc` directory.
 │   │   ├── list.c,h         # generic linked list
 │   │   └── tree.c,h         # generic tree
 │   └── ext                  # extensions to original game code
+│       ├── apr08            # April 8, 1996 prototype specific code
+│       │   ├── formats      # prototype entry [item] formats
+│       │   │   ├── wgeo.h   # prototype wgeo type entry [item] formats
+│       │   │   └── zdat.h   # prototype zdat type entry [item] formats
+│       │   ├── convert.c,.h # prototype to retail data conversion
+│       │   └── ns.h         # prototype NSD format
 │       ├── lib              # libraries
-│       │   ├── gui.c        # minimal GUI library ([c]imgui thin wrapper)
-│       │   ├── refl.c       # minimal type reflection library
-│       │   └── cimgui       # cimgui and imgui
+│       │   ├── fs.c,.h      # filesystem library
+│       │   ├── gui.c,.h     # GUI library
+│       │   ├── iso.c,.h     # ISO library
+│       │   └── refl.c,.h    # minimal type reflection library
 │       ├── cam.c            # camera extensions
 │       ├── disgool.c,h      # GOOL disassembler
 │       ├── ext.c,h          # main extensions code
 │       ├── gfx.c,h          # graphics extensions
 │       ├── gool.c,h         # GOOL extensions
 │       ├── gui.c,h          # in-game GUI
+│       ├── iso.c,h          # ISO stream extraction
 │       ├── math.h           # extension math include
 │       ├── ns.c,h           # paging/entry system extensions
 │       ├── refl.c,h         # game-specific type metadata

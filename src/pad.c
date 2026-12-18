@@ -12,6 +12,7 @@ extern pbak_frame *cur_pbak_frame;
 
 #ifdef PSX
 #include <LIBPAD.H>
+#include <LIBETC.H>
 #include "psx/gpu.h"
 extern gfx_context_db context;
 #else
@@ -28,7 +29,7 @@ void PadUpdateHist();
 #endif
 
 //----- (80016718) --------------------------------------------------------
-void PadInit(int count) {
+void PadSetup(int count) {
   pad *pad;
   int i;
 
@@ -39,6 +40,9 @@ void PadInit(int count) {
     pad->held = 0;
     pad->held_prev = 0;
     pad->held_prev2 = 0;
+#ifdef PSX
+    PadInit(i);
+#endif
   }
 }
 
@@ -84,12 +88,12 @@ void PadUpdate() {
     pad->tapped_prev = pad->tapped;
     pad->held_prev = pad->held;
 #ifdef PSX
-    held = sub_8003E460(i);
+    held = PadRead(i);
 #else
     held = SwPadRead(i);
 #endif
-    if (i == 0) { held >>= 16; }
-    else        { held &= 0xFFFF; }
+    if (i == 0) { held &= 0xFFFF; }
+    else        { held >>= 16; }
     pad->held = held;
     if (pad->held & 0x1000) /* up is held? */
       pad->held &= 0xBFFF; /* ignore holding down */

@@ -27,6 +27,9 @@ static inline void GfxCopyMatrix(mat16 *m_s, mat16 *m_d) {
 }
 
 #ifdef PSX
+#include "psx/gpu.h"
+#include "psx/r3000a.h"
+extern gfx_context_db context;
 #define setPolyFT4C(p,c)	setlen(p, 9),  setcode(p, c)
 #else
 #include "pc/gfx/pcgfx.h"
@@ -709,25 +712,18 @@ extern entry *cur_zone;
 int TgeoOnLoad(entry *tgeo) {
   tgeo_header *header;
   tgeo_texinfo *info;
-  uint8_t *info_p;
-  int i;
+  int idx;
 
   header = (tgeo_header*)tgeo->items[0];
-  info_p = (uint8_t*)header->texinfos;
-  if (cur_lid != LID_TITLE && cur_lid != LID_INTRO) {
-    for (i=0;i<(int)header->texinfo_count;i++) {
-      info = (tgeo_texinfo*)info_p;
-      if (info->type == 1 && (info->tpage & 1))
-        info->tpage = (uint32_t)NSProbe(info->tpage); /* TODO: union? */
-      info_p += info->type == 1 ? sizeof(tgeo_texinfo) : sizeof(tgeo_colinfo);
-    }
-  }
-  else {
-    for (i=0;i<(int)header->texinfo_count;i++) {
-      info = (tgeo_texinfo*)info_p;
-      if (info->type == 1 && (info->tpage & 1))
-        NSOpen(&info->tpage, 0, 1); /* TODO: union? */
-      info_p += info->type == 1 ? sizeof(tgeo_texinfo) : sizeof(tgeo_colinfo);
+  idx = 0;
+  while (idx < (int)header->texinfo_count) {
+    info = (tgeo_texinfo*)&((uint32_t*)header->texinfos)[idx];
+    if (info->type == 1) {
+      NSOpen(&info->tpage, 0, 1);
+      idx += sizeof(tgeo_texinfo) / sizeof(uint32_t);
+    } 
+    else {
+      idx += sizeof(tgeo_colinfo) / sizeof(uint32_t);
     }
   }
   return SUCCESS;
@@ -753,7 +749,7 @@ void GfxInitMatrices() {
   SetGeomScreen(screen_proj);
   SetGeomOffset(0, 0);
   SetFarColor(0, 0, 0);
-  SetColorMatrix(&mn_color);
+  SetColorMatrix((MATRIX*)&mn_color);
 #else
   params.screen_proj=screen_proj;
   params.screen.x = 0;
@@ -809,7 +805,7 @@ void GfxUpdateMatrices() {
   m[2][0]=     0;m[2][1]=s;m[2][2]= c;
   GfxCopyMatrix((mat16*)m, &m1);
 #ifdef PSX
-  MulMatrix(&mn_cam_rot, &m1);
+  MulMatrix((MATRIX*)&mn_cam_rot, (MATRIX*)&m1);
 #else
   SwMulMatrix(&mn_cam_rot, &m1);
 #endif
@@ -820,7 +816,7 @@ void GfxUpdateMatrices() {
   m[2][0]=-s;m[2][1]=     0;m[2][2]=c;
   GfxCopyMatrix((mat16*)m, &m1);
 #ifdef PSX
-  MulMatrix(&mn_cam_rot, &m1);
+  MulMatrix((MATRIX*)&mn_cam_rot, (MATRIX*)&m1);
 #else
   SwMulMatrix(&mn_cam_rot, &m1);
 #endif
@@ -835,7 +831,7 @@ void GfxUpdateMatrices() {
   trans.y = cam_trans.y >> 8;
   trans.z = cam_trans.z >> 8;
 #ifdef PSX
-  TransMatrix(&mn_cam_rot, t);
+  TransMatrix((MATRIX*)&mn_cam_rot, (VECTOR*)&trans);
 #else
   mn_cam_rot.t = trans;
 #endif
@@ -1009,11 +1005,15 @@ int GfxCalcObjectMatrices(svtx_frame *frame, tgeo_header *t_header,
   gool_colors *colors;
   /* zone_header *header; */
   mat16 m_trans;
-  bound2 extents;
-  vec u_trans, *r_trans, *col;
+  vec *r_trans, *col;
   /* vec s_trans; */
 #ifdef PSX
-  int code;
+  SVECTOR u_trans;
+  /* bound2 extents; */
+  long code;
+#else
+  bound2 extents;
+  vec u_trans;
 #endif
   /* int far; */
   uint32_t status_b;
@@ -1023,14 +1023,17 @@ int GfxCalcObjectMatrices(svtx_frame *frame, tgeo_header *t_header,
   colors=&obj->colors;
   if (zdist)
     *zdist = 0;
+#ifdef PSX
+  u_trans.vx = (vectors->trans.x - cam_trans_prev.x) >> 8;
+  u_trans.vy = (vectors->trans.y - cam_trans_prev.y) >> 8;
+  u_trans.vz = (vectors->trans.z - cam_trans_prev.z) >> 8;
+  SetRotMatrix((MATRIX*)&ms_rot);
+  SetTransMatrix((MATRIX*)&mn_trans);
+  RotTrans(&u_trans, (VECTOR*)r_trans, &code);
+#else
   u_trans.x = (vectors->trans.x - cam_trans_prev.x) >> 8;
   u_trans.y = (vectors->trans.y - cam_trans_prev.y) >> 8;
   u_trans.z = (vectors->trans.z - cam_trans_prev.z) >> 8;
-#ifdef PSX
-  SetRotMatrix(&ms_rot);
-  SetTransMatrix(&mn_trans);
-  RotTrans(&u_trans, r_trans, &code);
-#else
   SwRotTrans(&u_trans, r_trans, &mn_trans.t, &ms_rot);
 #endif
   if (!(cur_display_flags & 0x10000)) {
@@ -1054,7 +1057,7 @@ int GfxCalcObjectMatrices(svtx_frame *frame, tgeo_header *t_header,
         col=(vec*)&frame->col_x;
 #ifdef PSX
         RGteProjectBound(&obj->bound, col, &vectors->trans, &cam_trans_prev);
-        extents = scratch.obj_extents;
+        // extents = scratch.obj_extents;
 #else
         SwProjectBound(&obj->bound, col, &vectors->trans, &cam_trans_prev, &extents);
 #endif
@@ -1071,10 +1074,10 @@ int GfxCalcObjectMatrices(svtx_frame *frame, tgeo_header *t_header,
   }
 #ifdef PSX
   if (flag)
-    RGteCalcObjectMatrices(mn_rot, t_header, vectors, colors);
+    RGteCalcObjectMatrices(&mn_rot, t_header, vectors, colors);
   else
-    RGteCalcObjectRotMatrix(mn_rot, t_header, vectors);
-  SetTransMatrix(m_trans);
+    RGteCalcObjectRotMatrix(&mn_rot, t_header, vectors);
+  SetTransMatrix((MATRIX*)&m_trans);
 #else
   if (flag)
     SwCalcObjectMatrices(&mn_rot, t_header, vectors, colors, &params);
@@ -1108,7 +1111,8 @@ void GfxTransformSvtx(svtx_frame *frame, void *ot, gool_object *obj) {
       obj->scale.x,
       obj->size + 0x800-(screen_proj/2),
       prims_tail,
-      (rect28*)uv_map);
+      uv_map,
+      0);
 #else
     prims_tail = GLGetPrimsTail();
     SwTransformSvtx(
@@ -1143,7 +1147,7 @@ void GfxTransformCvtx(cvtx_frame *frame, void *ot, gool_object *obj) {
     z_header = (zone_header*)cur_zone->items[0];
 #ifdef PSX
     res = RGteCalcSpriteRotMatrix(
-      obj->vectors,
+      &obj->vectors,
       (gool_vectors*)&cam_trans_prev,
       1,
       0,
@@ -1175,7 +1179,7 @@ void GfxTransformCvtx(cvtx_frame *frame, void *ot, gool_object *obj) {
       obj->scale.x,
       obj->size + 0x800 - (screen_proj/2),
       prims_tail,
-      (rect28*)uv_map,
+      uv_map,
       z_dist);
 #else
     prims_tail = GLGetPrimsTail();
@@ -1199,123 +1203,150 @@ void GfxTransformCvtx(cvtx_frame *frame, void *ot, gool_object *obj) {
 //----- (80018B98) --------------------------------------------------------
 void GfxTransformFragment(gool_frag *frag, int32_t z,
   tpageinfo pginfo, bound2 *bound, void *ot) {
+  POLY_FT4 *poly;
+  texinfo2 info;
+  const vec28 *region;
+  uint32_t xy,vz,z1,z2,z3,flags; /* $a2, $t6, $a1, $a2, $a3, $a2 */
+  uint32_t z_sum,prev;
+  uint32_t color_mode,offsx,offsy,offsxy,code;
+  int32_t z_dist,z_idx;
+  int idx;
+
   /* transform ll, lr, and ul rect verts */
-  _$T6 = 0;
-  _$A2 = (bound->p2.y << 16) | bound->p1.x;
-  __asm {
-    mtc2    $a2, $0
-    mtc2    $t6, $1
-  }
-  _$A2 = (bound->p2.y << 16) | bound->p2.x;
-  __asm {
-    mtc2    $a2, $2
-    mtc2    $t6, $3
-  }
-  _$A2 = (bound->p1.y << 16) | bound->p1.x;
-  __asm {
-    mtc2    $a2, $4
-    mtc2    $t6, $5
-    cop2    0x280030
-    cfc2    $a2, $31
-  }
-  if (_$A2 < 0) { return 0; } /* return on fail */
-  poly=(POLY_FT4*)context.cur->tail; /* allocate a poly */
-  context.cur->tail+=sizeof(POLY_FT4);
-  setRGB0(poly,info->r,info->g,info->b)
-  code=info.blend_mode==3?0x2C:0x2E;
+  vz=0;
+  xy=((uint32_t)bound->p2.y<<16)|(uint16_t)bound->p1.x;
+  __asm__ volatile (
+    "mtc2 %0,$0\n\t"
+    "mtc2 %1,$1"
+    : : "r"(xy), "r"(vz) : "memory");
+  xy=((uint32_t)bound->p2.y<<16)|(uint16_t)bound->p2.x;
+  __asm__ volatile (
+    "mtc2 %0,$2\n\t"
+    "mtc2 %1,$3"
+    : : "r"(xy), "r"(vz) : "memory");
+  xy=((uint32_t)bound->p1.y<<16)|(uint16_t)bound->p1.x;
+  __asm__ volatile (
+    ".set push\n\t"
+    ".set noreorder\n\t"
+    "mtc2 %1,$4\n\t"
+    "mtc2 %2,$5\n\t"
+    ".word 0x4a280030\n\t" /* cop2 0x280030 */
+    "cfc2 %0,$31\n\t"
+    "nop\n\t"
+    ".set pop"
+    : "=&r"(flags) : "r"(xy), "r"(vz) : "memory");
+  if ((int32_t)flags<0) { return; } /* return on fail */
+  poly=(POLY_FT4*)context.cur->prims_tail; /* allocate a poly */
+  context.cur->prims_tail+=sizeof(POLY_FT4);
+  info=frag->texinfo;
+  setRGB0(poly,info.r,info.g,info.b);
+  code=info.semi_trans==3?0x2C:0x2E;
   setcode(poly,code);
-  _$T0=poly;
-  __asm {
-    mfc2    $a1, $17
-    mfc2    $a2, $18
-    mfc2    $a3, $19
-    swc2    $14, 0x18($t0) /* xy3 */
-    swc2    $13, 0x10($t0) /* xy2 */
-    swc2    $12, 8($t0)    /* xy1 */
-  }
-  z_sum=_$A1+_$A2+_$A3;
-  $_A2 = (bound->p1.y << 16) | bound->p2.x;
-  __asm {
-    mtc2    $a2, $0
-    mtc2    $t6, $1
-    cop2    0x180001
-    swc2    $14, 0x20($t0) /* xy4 */
-  }
+  __asm__ volatile (
+    ".set push\n\t"
+    ".set noreorder\n\t"
+    "mfc2 %0,$17\n\t"
+    "mfc2 %1,$18\n\t"
+    "mfc2 %2,$19\n\t"
+    "swc2 $14,0x18(%3)\n\t"
+    "swc2 $13,0x10(%3)\n\t"
+    "swc2 $12,8(%3)\n\t"
+    ".set pop"
+    : "=&r"(z1), "=&r"(z2), "=&r"(z3)
+    : "r"(poly) : "memory");
+  z_sum=z1+z2+z3;
+  xy=((uint32_t)bound->p1.y<<16)|(uint16_t)bound->p2.x;
+  __asm__ volatile (
+    ".set push\n\t"
+    ".set noreorder\n\t"
+    "mtc2 %0,$0\n\t"
+    "mtc2 %1,$1\n\t"
+    ".word 0x4a180001\n\t" /* cop2 0x180001 */
+    "swc2 $14,0x20(%2)\n\t"
+    ".set pop"
+    : : "r"(xy), "r"(vz), "r"(poly) : "memory");
   z_dist=z+(0x800-screen_proj/2);
-  z_idx=(z_sum/32)-z_dist;
+  z_idx=z_dist-(z_sum/32);
   z_idx=limit(z_idx, 0, 0x7FF);
-  prev=ot[z_idx]; /* grab prev poly at this ot idx */
+  prev=((uint32_t*)ot)[z_idx]; /* grab prev poly at this ot idx */
   setlen(poly, 9);
   catPrim(poly, prev);
-  ot[z_idx]=poly;
+  ((uint32_t*)ot)[z_idx]=(uint32_t)poly&0xFFFFFF;
   /* tail->tag = 0x9000000 | (tail & 0xFFFFFF); */
   info=frag->texinfo;
   color_mode=info.color_mode;
-  offs_x=info.offs_x<<(3-color_mode);
-  offs_y=info.offs_y<<2|(a3.flag<<7);
-  offs_xy=(offs_y<<8)|offs_x;
-
-  poly->clut=(pginfo.yid<<6)|(pginfo.xid<<4)|(colinfo.cluty<<6)|info.clutx;
-  poly->tpage=(color_mode<<7)|(info.segment<<5)|(pginfo.yid<<2)|colinfo.semi_trans;
-  idx=info.region_idx;
-  region=&region_map[idx];
-  *(uint16_t*)&poly->u0=region->verts[0]+offs_xy;
-  *(uint16_t*)&poly->u1=region->verts[1]+offs_xy;
-  *(uint16_t*)&poly->u2=region->verts[2]+offs_xy;
-  *(uint16_t*)&poly->u3=region->verts[3]+offs_xy;
+  offsx=info.offs_x<<(3-color_mode);
+  offsy=info.offs_y<<2|(pginfo.y_half<<7);
+  offsxy=(offsy<<8)|offsx;
+  poly->clut=(pginfo.clut_base<<4)|(info.clut_y<<6)|info.clut_x;
+  poly->tpage=(color_mode<<7)|(info.semi_trans<<5)|(pginfo.idx_y<<4)
+             |(pginfo.idx_x<<2)|info.segment;
+  idx=info.uv_idx;
+  region=uv_map[idx];
+  *(uint16_t*)&poly->u0=*(uint16_t*)&region[0]+offsxy;
+  *(uint16_t*)&poly->u1=*(uint16_t*)&region[1]+offsxy;
+  *(uint16_t*)&poly->u2=*(uint16_t*)&region[2]+offsxy;
+  *(uint16_t*)&poly->u3=*(uint16_t*)&region[3]+offsxy;
 }
 
 //----- (80018DBC) --------------------------------------------------------
-int GfxTransformFontChar(gool_object *obj, gool_glyph *glyph, int32_t z,
+void GfxTransformFontChar(gool_object *obj, gool_glyph *glyph, int32_t z,
   tpageinfo pginfo, bound2 *bound, void *ot, int gouraud) {
-  /*  TODO: asm rewrite  */
-  POLY_GT4 *poly,*prev;
-  vec *ul,*lr;
-  rect16 *region;
-  int z_sum,z_dist,z_idx,idx;
-  uint32_t tinfo,cinfo,code;
-  uint32_t offsx,offsy,offsxy,
-  uint32_t color_mode;
+  POLY_GT4 *poly;
+  texinfo2 info;
+  vec2 *ul,*lr;
+  rgb8 *color;
+  const vec28 *region;
+  uint32_t xy,vz,z1,z2,z3,flags; /* $t0, $t7, $a1, $a2, $a3, $t0 */
+  uint32_t z_sum,prev,code;
+  int32_t z_dist,z_idx;
+  uint32_t color_mode,offsx,offsy,offsxy;
+  int idx;
 
   ul=&bound->p1;
   lr=&bound->p2;
-  _$T0=(lr->y<<16)|(int16_t)lr->x;
-  _$T7=0;
-  __asm {
-    mtc2    $t0, $0
-    mtc2    $t7, $1
-  }
-  _$T0=(lr->y<<16)|(int16_t)ul->x;
-  __asm {
-    mtc2    $t0, $2
-    mtc2    $t7, $3
-  }
-  _$T0=(ul->y<<16)|(int16_t)ul->x;
-  __asm
-  {
-    mtc2    $t0, $4
-    mtc2    $t7, $5
-    cop2    0x280030
-    cfc2    $t0, $31
-  }
-  if (_$T0 < 0) { return 0; }
-  poly=(POLY_GT4*)context.cur->tail;
-  context.cur->tail+=sizeof(POLY_GT4);
-  code=tinfo.blend_mode==3?0x3C:0x3E;
+  xy=((uint32_t)lr->y<<16)|(uint16_t)ul->x;
+  vz=0;
+  __asm__ volatile (
+    "mtc2 %0,$0\n\t"
+    "mtc2 %1,$1"
+    : : "r"(xy), "r"(vz) : "memory");
+  xy=((uint32_t)lr->y<<16)|(uint16_t)lr->x;
+  __asm__ volatile (
+    "mtc2 %0,$2\n\t"
+    "mtc2 %1,$3"
+    : : "r"(xy), "r"(vz) : "memory");
+  xy=((uint32_t)ul->y<<16)|(uint16_t)ul->x;
+  __asm__ volatile (
+    ".set push\n\t"
+    ".set noreorder\n\t"
+    "mtc2 %1,$4\n\t"
+    "mtc2 %2,$5\n\t"
+    ".word 0x4a280030\n\t" /* cop2 0x280030 */
+    "cfc2 %0,$31\n\t"
+    "nop\n\t"
+    ".set pop"
+    : "=&r"(flags) : "r"(xy), "r"(vz) : "memory");
+  if ((int32_t)flags<0) { return; }
+  poly=(POLY_GT4*)context.cur->prims_tail;
+  context.cur->prims_tail+=sizeof(POLY_GT4);
+  info=glyph->texinfo;
+  color=&info.rgb;
+  code=info.semi_trans==3?0x3C:0x3E;
   setcode(poly,code);
   if (gouraud) {
-    poly->r0=(color->r*info->colors[0].r)>>8;
-    poly->g0=(color->g*info->colors[0].g)>>8;
-    poly->b0=(color->b*info->colors[0].b)>>8;
-    poly->r1=(color->r*info->colors[1].r)>>8;
-    poly->g1=(color->g*info->colors[1].g)>>8;
-    poly->b1=(color->b*info->colors[1].b)>>8;
-    poly->r2=(color->r*info->colors[2].r)>>8;
-    poly->g2=(color->g*info->colors[2].g)>>8;
-    poly->b2=(color->b*info->colors[2].b)>>8;
-    poly->r3=(color->r*info->colors[3].r)>>8;
-    poly->g3=(color->g*info->colors[3].g)>>8;
-    poly->b3=(color->b*info->colors[3].b)>>8;
+    poly->r0=(color->r*(int16_t)obj->vert_colors[0].r)>>8;
+    poly->g0=(color->g*(int16_t)obj->vert_colors[0].g)>>8;
+    poly->b0=(color->b*(int16_t)obj->vert_colors[0].b)>>8;
+    poly->r1=(color->r*(int16_t)obj->vert_colors[1].r)>>8;
+    poly->g1=(color->g*(int16_t)obj->vert_colors[1].g)>>8;
+    poly->b1=(color->b*(int16_t)obj->vert_colors[1].b)>>8;
+    poly->r2=(color->r*(int16_t)obj->vert_colors[2].r)>>8;
+    poly->g2=(color->g*(int16_t)obj->vert_colors[2].g)>>8;
+    poly->b2=(color->b*(int16_t)obj->vert_colors[2].b)>>8;
+    poly->r3=(color->r*(int16_t)obj->vert_colors[3].r)>>8;
+    poly->g3=(color->g*(int16_t)obj->vert_colors[3].g)>>8;
+    poly->b3=(color->b*(int16_t)obj->vert_colors[3].b)>>8;
   }
   else {
     setRGB0(poly,color->r,color->g,color->b);
@@ -1323,45 +1354,50 @@ int GfxTransformFontChar(gool_object *obj, gool_glyph *glyph, int32_t z,
     setRGB2(poly,color->r,color->g,color->b);
     setRGB3(poly,color->r,color->g,color->b);
   }
-  _$T1 = poly;
-  __asm {
-    mfc2    $a1, $17
-    mfc2    $a2, $18
-    mfc2    $a3, $19
-    swc2    $14, 0x20($t1) /* xy3 */
-    swc2    $13, 0x14($t1) /* xy2 */
-    swc2    $12, 8($t1)    /* xy1 */
-  }
-  z_sum=_$A1+_$A2+_$A3;
-  $_T0=(ul->y<<16)|(int16_t)lr->x;
-  __asm {
-    mtc2    $t0, $0
-    mtc2    $t7, $1
-    cop2    0x180001
-    swc2    $14, 0x2C($t1) /* xy4 */
-  }
+  __asm__ volatile (
+    ".set push\n\t"
+    ".set noreorder\n\t"
+    "mfc2 %0,$17\n\t"
+    "mfc2 %1,$18\n\t"
+    "mfc2 %2,$19\n\t"
+    "swc2 $14,0x20(%3)\n\t"
+    "swc2 $13,0x14(%3)\n\t"
+    "swc2 $12,8(%3)\n\t"
+    ".set pop"
+    : "=&r"(z1), "=&r"(z2), "=&r"(z3)
+    : "r"(poly) : "memory");
+  z_sum=z1+z2+z3;
+  xy=((uint32_t)ul->y<<16)|(uint16_t)lr->x;
+  __asm__ volatile (
+    ".set push\n\t"
+    ".set noreorder\n\t"
+    "mtc2 %0,$0\n\t"
+    "mtc2 %1,$1\n\t"
+    ".word 0x4a180001\n\t" /* cop2 0x180001 */
+    "swc2 $14,0x2C(%2)\n\t"
+    ".set pop"
+    : : "r"(xy), "r"(vz), "r"(poly) : "memory");
   z_dist=z+(0x800-screen_proj/2);
-  z_idx=(z_sum/32)-z_dist;
+  z_idx=z_dist-(z_sum/32);
   z_idx=limit(z_idx, 0, 0x7FF);
-  prev=ot[z_idx]; /* grab prev poly at this ot idx */
+  prev=((uint32_t*)ot)[z_idx]; /* grab prev poly at this ot idx */
   setlen(poly, 12);
   catPrim(poly, prev);
-  ot[z_idx]=poly;
+  ((uint32_t*)ot)[z_idx]=(uint32_t)poly&0xFFFFFF;
   /* poly->tag = 0xC000000 | (poly & 0xFFFFFF); */
-  tinfo=chr->texinfo;
-  cinfo=chr->clutinfo;
-  color_mode=tinfo.color_mode;
-  offsx=tinfo.offsx<<(3-color_mode);
-  offsy=tinfo.offsy<<2|(pginfo.flag<<7);
+  color_mode=info.color_mode;
+  offsx=info.offs_x<<(3-color_mode);
+  offsy=info.offs_y<<2|(pginfo.y_half<<7);
   offsxy=(offsy<<8)|offsx;
-  poly->clut=(pginfo.yid<<6)|(pginfo.xid<<4)|(cinfo.cluty<<6)|tinfo.clutx;
-  poly->tpage=(color_mode<<7)|(tinfo.segment<<5)|(pginfo.yid<<2)|cinfo.semi_trans;
-  idx=info.region_idx;
-  region=&region_map[idx];
-  *(uint16_t*)&poly->u0=region->verts[0]+offs_xy;
-  *(uint16_t*)&poly->u1=region->verts[1]+offs_xy;
-  *(uint16_t*)&poly->u2=region->verts[2]+offs_xy;
-  *(uint16_t*)&poly->u3=region->verts[3]+offs_xy;
+  poly->clut=(pginfo.clut_base<<4)|(info.clut_y<<6)|info.clut_x;
+  poly->tpage=(color_mode<<7)|(info.semi_trans<<5)|(pginfo.idx_y<<4)
+             |(pginfo.idx_x<<2)|info.segment;
+  idx=info.uv_idx;
+  region=uv_map[idx];
+  *(uint16_t*)&poly->u0=*(uint16_t*)&region[0]+offsxy;
+  *(uint16_t*)&poly->u1=*(uint16_t*)&region[1]+offsxy;
+  *(uint16_t*)&poly->u2=*(uint16_t*)&region[2]+offsxy;
+  *(uint16_t*)&poly->u3=*(uint16_t*)&region[3]+offsxy;
 }
 
 #else
@@ -1526,7 +1562,7 @@ void GfxLoadWorlds(zone_header *header) {
     world->vertices=(wgeo_vertex*)wgeo->items[2];
     world->texinfos=w_header->texinfos;
     for (ii=0;ii<(int)w_header->tpag_count;ii++) {
-      NSLookup(&w_header->tpags[ii]);
+      world->tpages[ii]=NSLookup(&w_header->tpags[ii]);
     }
   }
   if (ns.ldat->lid == LID_TITLE && title_state == 15) /* map? */
@@ -1545,11 +1581,11 @@ void GfxTransformWorlds(void *ot) {
   worlds=(zone_world*)header->worlds;
   size=sizeof(header->worlds);
 #ifdef PSX
-  SetRotMatrix(&ms_cam_rot);
-  SetLightMatrix(&mn_light);
-  RMemcpy((void*)worlds, (void*)scratch.worlds/*0x1F800100*/, size); /* copy worlds to scratch mem */
+  SetRotMatrix((MATRIX*)&ms_cam_rot);
+  SetLightMatrix((MATRIX*)&mn_light);
+  RMemcpy(worlds,scratch.worlds,size/sizeof(uint16_t)); /* copy worlds to scratch mem */
   prims_tail=GpuGetPrimsTail();
-  RGteTransformWorlds(poly_ids,ot,0x800-(screen_proj/2),draw_count,prims_tail,(quad28*)uv_map);
+  RGteTransformWorlds(cur_poly_ids,ot,0x800-(screen_proj/2),draw_count,prims_tail,uv_map);
 #else
   memcpy((void*)params.worlds,(void*)worlds,size);
   params.trans=cam_trans;
@@ -1601,9 +1637,9 @@ void GfxTransformWorldsFog(void *ot) {
   worlds=header->worlds;
   size=sizeof(zone_world)*header->world_count;
 #ifdef PSX
-  SetRotMatrix(&ms_cam_rot);
-  SetLightMatrix(dword_800578F4);
-  RMemcpy((void*)worlds,(void*)scratch.worlds/*0x1F800100*/, size); /* copy worlds to scratch mem */
+  SetRotMatrix((MATRIX*)&ms_cam_rot);
+  SetLightMatrix((MATRIX*)&mn_light);
+  RMemcpy(worlds,scratch.worlds,size/sizeof(uint16_t)); /* copy worlds to scratch mem */
 #else
   memcpy((void*)params.worlds,(void*)worlds,size);
   params.trans=cam_trans;
@@ -1613,7 +1649,11 @@ void GfxTransformWorldsFog(void *ot) {
 #endif
   GfxGetFar(&far, &shamt);
   for (i=0;i<(int)header->world_count;i++) {
+#ifdef PSX
+    world=&scratch.worlds[i];
+#else
     world=&params.worlds[i];
+#endif
     w_header=world->header;
     is_backdrop=w_header->is_backdrop;
     val=is_backdrop?0xFFFF:far;
@@ -1621,7 +1661,7 @@ void GfxTransformWorldsFog(void *ot) {
   }
 #ifdef PSX
   prims_tail=GpuGetPrimsTail();
-  RGteTransformWorldsFog(cur_poly_ids,ot,0x800-(screen_proj/2),draw_count,prims_tail,(quad28*)uv_map);
+  RGteTransformWorldsFog(cur_poly_ids,ot,0x800-(screen_proj/2),draw_count,prims_tail,uv_map);
 #else
   prims_tail=GLGetPrimsTail();
   SwTransformWorldsFog(cur_poly_ids,ot,0x800-(screen_proj/2),draw_count,prims_tail,&params);
@@ -1632,7 +1672,9 @@ void GfxTransformWorldsFog(void *ot) {
 void GfxTransformWorldsRipple(void *ot) {
   zone_header *header;
   zone_world *worlds;
+#ifndef PSX
   size_t size;
+#endif
 #ifdef CFLAGS_EXTENSIONS
   double mod;
 #endif
@@ -1660,18 +1702,17 @@ void GfxTransformWorldsRipple(void *ot) {
   }
   header=(zone_header*)cur_zone->items[0];
   worlds=header->worlds;
-  size=sizeof(header->worlds);
 #ifdef PSX
   for (i=0;i<16;i++) {
     // tri_wave[i]=abs(tri_wave[i]);
     scratch.vars[i]=abs(tri_wave[i]); /* scratch.vars will start at 0x1F800048 */
   }
-  SetRotMatrix(&ms_cam_rot);
-  SetLightMatrix(dword_800578F4);
+  SetRotMatrix((MATRIX*)&ms_cam_rot);
+  SetLightMatrix((MATRIX*)&mn_light);
   header=(zone_header*)cur_zone->items[0];
-  RMemcpy((void*)worlds,(void*)scratch.worlds/*0x1F800100*/,256);
+  RMemcpy(worlds,scratch.worlds,256);
   prims_tail=GpuGetPrimsTail();
-  RGteTransformWorldsRipple(poly_ids,ot,0x800-(screen_proj/2),draw_count,prims_tail,(quad28*)uv_map);
+  RGteTransformWorldsRipple(cur_poly_ids,ot,0x800-(screen_proj/2),draw_count,prims_tail,uv_map);
 #else
 #ifdef CFLAGS_EXTENSIONS
   if (ext_config.fps_mode) {
@@ -1684,6 +1725,7 @@ void GfxTransformWorldsRipple(void *ot) {
 #endif
   for (i=0;i<16;i++)
     params.tri_wave[i] = abs(tri_wave[i]);
+  size=sizeof(header->worlds);
   memcpy((void*)params.worlds,(void*)worlds,size);
   params.trans=cam_trans;
   params.m_rot=ms_cam_rot;
@@ -1698,17 +1740,18 @@ void GfxTransformWorldsRipple(void *ot) {
 void GfxTransformWorldsLightning(void *ot) {
   zone_header *header;
   zone_world *worlds;
+#ifndef PSX
   size_t size;
+#endif
   void **prims_tail;
 
   if (!cur_poly_ids->len) { return; }
   header=(zone_header*)cur_zone->items[0];
   worlds=header->worlds;
-  size=sizeof(header->worlds);
 #ifdef PSX
-  SetRotMatrix(&ms_cam_rot);
-  SetLightMatrix(dword_800578F4);
-  RMemcpy((void*)worlds,(void*)scratch.worlds,256);
+  SetRotMatrix((MATRIX*)&ms_cam_rot);
+  SetLightMatrix((MATRIX*)&mn_light);
+  RMemcpy(worlds,scratch.worlds,256);
   scratch.far_color1.r = far_color1.r*16;
   scratch.far_color1.g = far_color1.g*16;
   scratch.far_color1.b = far_color1.b*16;
@@ -1718,8 +1761,9 @@ void GfxTransformWorldsLightning(void *ot) {
   scratch.far_color2.b = far_color2.b*16;
   scratch.far_t2 = far_t2*16;
   prims_tail=GpuGetPrimsTail();
-  RGteTransformWorldsLightning(poly_ids,ot,0x800-(screen_proj/2),draw_count,prims_tail,(quad28*)uv_map);
+  RGteTransformWorldsLightning(cur_poly_ids,ot,0x800-(screen_proj/2),draw_count,prims_tail,uv_map);
 #else
+  size=sizeof(header->worlds);
   memcpy((void*)params.worlds,(void*)worlds,size);
   params.trans=cam_trans;
   params.m_rot=ms_cam_rot;
@@ -1740,21 +1784,24 @@ void GfxTransformWorldsLightning(void *ot) {
 //----- (8001A0CC) --------------------------------------------------------
 void GfxTransformWorldsDark(void *ot) {
   zone_header *header;
-  zone_world *worlds,*world;
-  size_t size;
+  zone_world *worlds;
   void **prims_tail;
   int32_t far;
-  int i,shamt;
+  int shamt;
+#ifndef PSX
+  zone_world *world;
+  size_t size;
+  int i;
+#endif
 
   if (!cur_poly_ids->len) { return; }
   header=(zone_header*)cur_zone->items[0];
   worlds=header->worlds;
-  size=sizeof(header->worlds);
   GfxGetFar(&far, &shamt);
 #ifdef PSX
-  SetRotMatrix(&ms_cam_rot);
-  SetLightMatrix(&mn_light);
-  RMemcpy((void*)worlds,(void*)scratch.worlds,256);
+  SetRotMatrix((MATRIX*)&ms_cam_rot);
+  SetLightMatrix((MATRIX*)&mn_light);
+  RMemcpy(worlds,scratch.worlds,256);
   scratch.far_color1.r = far_color1.r*16;
   scratch.far_color1.g = far_color1.g*16;
   scratch.far_color1.b = far_color1.b*16;
@@ -1764,8 +1811,9 @@ void GfxTransformWorldsDark(void *ot) {
   scratch.far_color2.b = far_color2.b*16;
   scratch.far_t2 = far_t2*16;
   prims_tail=GpuGetPrimsTail();
-  RGteTransformWorldsDark(poly_ids,ot,0x800-(screen_proj/2),draw_count,prims_tail,(quad28*)uv_map,far,shamt);
+  RGteTransformWorldsDark(cur_poly_ids,ot,0x800-(screen_proj/2),draw_count,prims_tail,uv_map,far,shamt);
 #else
+  size=sizeof(header->worlds);
   memcpy((void*)params.worlds,(void*)worlds,size);
   params.trans=cam_trans;
   params.m_rot=ms_cam_rot;
@@ -1792,38 +1840,39 @@ void GfxTransformWorldsDark(void *ot) {
 void GfxTransformWorldsDark2(void *ot) {
   zone_header *header;
   zone_world *worlds;
-  size_t size;
   void **prims_tail;
 #ifdef PSX
   zone_world *world;
   void *dst;
   int i;
+#else
+  size_t size;
 #endif
 
   if (!cur_poly_ids->len) { return; }
   header=(zone_header*)cur_zone->items[0];
   worlds=header->worlds;
-  size=sizeof(header->worlds);
 #ifdef PSX
-  SetRotMatrix(&ms_cam_rot);
-  SetLightMatrix(&mn_light);
-  RMemcpy((void*)worlds,(void*)scratch.worlds,256);
+  SetRotMatrix((MATRIX*)&ms_cam_rot);
+  SetLightMatrix((MATRIX*)&mn_light);
+  RMemcpy(worlds,scratch.worlds,256);
   dst=&scratch.polymem;
   for (i=0;i<(int)header->world_count;i++) {
     world=&worlds[i];
-    RMemcpy((void*)&world->header->trans_x,(void*)dst,6);
+    RMemcpy(&world->header->trans_x,dst,6);
     dst+=16; /* align each dst trans vec to 16 bytes */
   }
-  scratch.dark_illum.r=dark_illum.r>>8;
-  scratch.dark_illum.g=dark_illum.g>>8;
-  scratch.dark_illum.b=dark_illum.b>>8;
+  scratch.dark_illum.r=dark_illum.x>>8;
+  scratch.dark_illum.g=dark_illum.y>>8;
+  scratch.dark_illum.b=dark_illum.z>>8;
   scratch.dark_shamt_add=dark_shamt_add;
   scratch.dark_shamt_sub=dark_shamt_sub;
   scratch.dark_amb_fx0=dark_amb_fx0;
   scratch.dark_amb_fx1=dark_amb_fx1;
   prims_tail=GpuGetPrimsTail();
-  RGteTransformWorldsDark2(poly_ids,ot,0x800-(screen_proj/2),draw_count,prims_tail,(quad28*)uv_map);
+  RGteTransformWorldsDark2(cur_poly_ids,ot,0x800-(screen_proj/2),draw_count,prims_tail,uv_map);
 #else
+  size=sizeof(header->worlds);
   memcpy((void*)params.worlds,(void*)worlds,size);
   params.trans=cam_trans;
   params.m_rot=ms_cam_rot;
@@ -1899,24 +1948,26 @@ void GfxAnimMapPaths(uint32_t flags_a, uint32_t flags_b) {
 }
 
 #ifdef PSX
-int __fastcall sub_8001A5F4(int type, uint8_t *icon, int idx, rect2 *rect) {
-  texinfo *info;
+void sub_8001A5F4(int type, uint8_t *icon, int idx, rect216 *rect) {
+  texinfo2 *info;
+  gool_anim *anim;
   uint32_t /*tpageinfo*/pginfo;
-  quad28_t *uvs;
+  const quad28_t *uvs;
   int uv_idx;
 
-  if (icon->type == 2)
-    info = &icon[8*(idx>>8)+8];
-  else if (icon->type == 5)
-    info = &icon[16*(idx>>8)+12];
-  pginfo = NSLookup(&icon->ref);
+  anim = (gool_anim*)icon;
+  if (anim->type == 2)
+    info = (texinfo2*)&icon[8*(idx>>8)+8];
+  else if (anim->type == 5)
+    info = (texinfo2*)&icon[16*(idx>>8)+12];
+  pginfo = (uint32_t)NSLookup(&anim->eid);
   if (type == 1) {
     uv_idx = info->uv_idx;
     uvs = &uv_map[uv_idx];
     rect->x = (pginfo&0x300)|(((info->segment<<5)|info->offs_x)<<1);
     rect->y = ((pginfo>>10)&0x180)|(info->offs_y<<2);
-    rect->w = (uvs[1]->x+1)>>(2-info->color_mode);
-    rect->h = uvs[2]->y+1;
+    rect->w = ((*uvs)[1].x+1)>>(2-info->color_mode);
+    rect->h = (*uvs)[2].y+1;
   }
   else if (type == 2) {
     rect->x = (pginfo&0x300)|(info->clut_x<<4);
@@ -1926,11 +1977,11 @@ int __fastcall sub_8001A5F4(int type, uint8_t *icon, int idx, rect2 *rect) {
   }
 }
 
-void __fastcall sub_8001A754(char *dst, int id, char *src, int len) {
+void sub_8001A754(char *dst, int id, char *src, int len) {
   char *str, c;
   int i, j, idx;
 
-  str = ((uint8_t*)dst)+12;
+  str = dst+12;
   idx = id >> 8;
   /* iterate string array; when number of null terms reaches idx
      we have reached the string */
@@ -1959,36 +2010,36 @@ void __fastcall sub_8001A754(char *dst, int id, char *src, int len) {
 * buf1 is the input/output clut data
 * buf2 is the input/output texture data
 */
-int __fastcall sub_8001A850(int op, uint8_t *icon, int idx, uint8_t *buf1, uint8_t *buf2) {
-  rect2 rect;
+void sub_8001A850(int op, uint8_t *icon, int idx, uint8_t *buf1, uint8_t *buf2) {
+  rect216 rect;
   uint8_t __attribute__((aligned(256))) buf[256];
   int i;
 
   if (buf1) {
     sub_8001A5F4(2, icon, idx, &rect);
     if (op == 1) {
-      for (i=0;i<rect.w*rect.h*sizeof(uint16_t);i++)
+      for (i=0;i<(int)(rect.w*rect.h*sizeof(uint16_t));i++)
         buf[i]=buf1[i];
-      LoadImage(&rect, buf);
+      LoadImage((RECT*)&rect, (u_long*)buf);
     }
     else {
-      StoreImage(&rect, buf);
+      StoreImage((RECT*)&rect, (u_long*)buf);
       DrawSync(0);
-      for (i=0;i<rect.w*rect.h*sizeof(uint16_t);i++)
+      for (i=0;i<(int)(rect.w*rect.h*sizeof(uint16_t));i++)
         buf1[i]=buf[i];
     }
   }
   if (buf2) {
     sub_8001A5F4(1, icon, idx, &rect);
     if (op == 1) {
-      for (i=0;i<rect.w*rect.h*sizeof(uint16_t);i++)
+      for (i=0;i<(int)(rect.w*rect.h*sizeof(uint16_t));i++)
         buf[i]=buf2[i];
-      LoadImage(&rect, buf);
+      LoadImage((RECT*)&rect, (u_long*)buf);
     }
     else {
-      StoreImage(&rect, buf);
+      StoreImage((RECT*)&rect, (u_long*)buf);
       DrawSync(0);
-      for (i=0;i<rect.w*rect.h*sizeof(uint16_t);i++)
+      for (i=0;i<(int)(rect.w*rect.h*sizeof(uint16_t));i++)
         buf2[i]=buf[i];
     }
   }

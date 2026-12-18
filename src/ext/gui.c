@@ -7,6 +7,7 @@
 #define CIMGUI_DEFINE_ENUMS_AND_STRUCTS
 #include "cimgui.h"
 #include "ext/ext.h"
+#include "ext/iso.h"
 #include "ext/tex.h"
 #include "ext/ns.h"
 
@@ -16,9 +17,16 @@
 #include "gool.h"
 #include "globals.h"
 #include "../gfx.h"
+#include <errno.h>
 #include <limits.h>
 
+extern int done;
+
 extern ns_struct ns;
+extern lid_t next_lid;
+#ifdef CFLAGS_PROTO_APR08
+extern int ns_next_variant;
+#endif
 extern gool_handle handles[8];
 extern gool_object *objects;
 extern gool_object *player;
@@ -52,7 +60,16 @@ typedef struct {
 } wg_view_t;
 
 typedef struct {
+  gui_item *chooser;
+  gui_item *status, *boot_msg;
+  gui_item *import, *start, *quit, *close;
+} gui_assets_controls_t;
+
+typedef struct {
   gui_item *root;
+  /* assets import dialog */
+  int boot;
+  gui_item *assets_dialog;
   /* zone view */
   gui_item *zone_tree;
   entry *prev_zone;
@@ -69,6 +86,7 @@ typedef struct {
   zone_path *path_shown;
   /* misc */
   int gui_lock;
+  gui_item *warp_list;
   gui_font *title_font;
   ImGuiStyle default_style;
 } gui_context_t;
@@ -644,6 +662,202 @@ static gui_item *GuiObjCodeView(void *obj) {
 }
 
 /** specific views **/
+static void GuiWarpViewRefresh();
+
+/** Assets dialog helper functions **/
+static const char *GuiAssetsImportError(int error) {
+  switch (error) {
+  case ISO_IMPORT_OPEN_ERROR: return "Cannot open ISO image";
+  case ISO_IMPORT_ROOT_ERROR: return "Cannot read ISO root directory";
+  case ISO_IMPORT_DIR_ERROR: return "Cannot read ISO directory";
+  case ISO_IMPORT_INVALID_ROOT: return "Invalid ISO root directory record";
+  case ISO_IMPORT_INVALID_DIR: return "Invalid ISO directory record";
+  case ISO_IMPORT_UNSUPPORTED: return "Unsupported multi-extent or interleaved stream";
+  case ISO_IMPORT_MKDIR_ERROR: return "Cannot create streams directory";
+  case ISO_IMPORT_NO_STREAMS: return "No .NSD/.NSF streams found in S0-S3";
+  case ISO_IMPORT_EXISTS: return "Destination already exists";
+  case ISO_IMPORT_DEST_OPEN_ERROR: return "Cannot open destination";
+  case ISO_IMPORT_READ_ERROR: return "Cannot read ISO image";
+  case ISO_IMPORT_WRITE_ERROR: return "Cannot write destination";
+  case ISO_IMPORT_CLEANUP_ERROR: return "Failed to clean up after error";
+  default: return "Unknown ISO import error";
+  }
+}
+
+static void GuiAssetsStatus(gui_item *dialog, const char *fmt, ...) {
+  gui_assets_controls_t *assets;
+  gui_text *text;
+  va_list args;
+
+  assets = (gui_assets_controls_t*)dialog->d;
+  text = assets->status->t;
+  va_start(args, fmt);
+  vsnprintf(text->str, text->maxlen, fmt, args);
+  va_end(args);
+}
+
+static void GuiAssetsStartGame(gui_item *dialog) {
+  int variant;
+
+#ifdef CFLAGS_PROTO_APR08
+  variant = ns_next_variant;
+#else
+  variant = NS_VARIANT_RETAIL;
+#endif
+  if (NSFilesExist(ns.lid, variant) <= 0)
+    GuiAssetsStatus(dialog, "Level %02X streams are missing or unreadable.", ns.lid);
+  else
+    next_lid = ns.lid;
+}
+
+/** Assets dialog update callbacks **/
+static void GuiAssetsImport(gui_item *item) {
+  gui_item *dialog;
+  gui_assets_controls_t *assets;
+  iso_import_result result;
+  const char *msg;
+  char path[2048];
+  int res;
+
+  dialog = item->parent->parent->parent;
+  assets = (gui_assets_controls_t*)dialog->d;
+  GuiFileChooserPath(assets->chooser, path);
+  if (!path[0]) {
+    GuiAssetsStatus(dialog, "Select an ISO image first.");
+    return;
+  }
+  res = IsoImportStreams(path, "streams", 1, &result);
+  if (res == ISO_IMPORT_OK || result.copied)
+    GuiWarpViewRefresh();
+  if (res != ISO_IMPORT_OK) {
+    msg = GuiAssetsImportError(res);
+    GuiAssetsStatus(dialog, "Import failed: %s%s%s (copied %u)", msg, 
+      result.error_path[0] ? ": " : "", 
+      result.error_path[0] ? result.error_path : "", 
+      result.copied);
+  }
+#ifdef CFLAGS_PROTO_APR08
+  else if (result.variant == NS_VARIANT_APR08)
+    GuiAssetsStatus(dialog, "Imported %u prototype stream files to streams/apr08/ and streams/.", 
+      result.copied);
+#endif
+  else
+    GuiAssetsStatus(dialog, "Imported %u streams.", result.copied);
+  if (!ns.inited) {
+    if (res == ISO_IMPORT_OK) 
+      GuiAssetsStartGame(dialog);
+  }
+}
+
+static void GuiAssetsStart(gui_item *item) {
+  gui_item *dialog;
+
+  dialog = item->parent;
+  GuiAssetsStartGame(dialog);
+}
+
+static void GuiAssetsQuit(gui_item *item) {
+  gui_item *dialog;
+
+  done = 1;
+  dialog = item->parent;  
+  GuiSetVisible(dialog, 0);
+}
+
+static void GuiAssetsClose(gui_item *item) {
+  gui_item *dialog;
+
+  dialog = item->parent->parent->parent;
+  GuiSetVisible(dialog, 0);
+}
+
+static void GuiAssetsOpen(gui_item *item) {
+  gui_item *dialog;
+
+  dialog = gui_ctxt.assets_dialog;
+  GuiSetVisible(dialog, 1);
+}
+
+static void GuiAssetsDialogUpdate(gui_item *item) {
+  gui_assets_controls_t *assets;
+  int variant, present;
+
+#ifdef CFLAGS_PROTO_APR08
+  variant = ns_next_variant;
+#else
+  variant = NS_VARIANT_RETAIL;
+#endif
+  assets = (gui_assets_controls_t*)item->d;
+  if (gui_ctxt.boot) {
+    present = NSFilesExist(ns.lid, variant);
+    if (present <= 0) {
+      sprintf(assets->boot_msg->t->str, 
+             "Level %02X streams are missing or unreadable", ns.lid);
+    }
+    GuiSetVisible(assets->boot_msg, !present);
+    GuiSetVisible(assets->start, present);
+    GuiSetVisible(assets->quit, 1);
+    GuiSetVisible(assets->close, 0);
+  }
+  else {
+    GuiSetVisible(assets->boot_msg, 0);
+    GuiSetVisible(assets->start, 0);
+    GuiSetVisible(assets->quit, 0);
+    GuiSetVisible(assets->close, 1);
+  }
+  igSetNextWindowSize((ImVec2){720, 0}, ImGuiCond_FirstUseEver);
+}
+
+/** Assets dialog implementation **/
+static gui_item *GuiAssetsDialog(void) {
+  gui_item *dialog;
+  gui_assets_controls_t *assets;
+  gui_item *item, *row;
+
+  dialog = GuiWindowNew("Import game assets");
+  assets = malloc(sizeof(gui_assets_controls_t));
+  dialog->d = assets;
+  dialog->update = GuiAssetsDialogUpdate;
+  dialog->flags &= ~GUI_FLAGS_VISIBLE;
+  dialog->flags |= GUI_FLAGS_FOCUS;
+  
+#ifndef CFLAGS_PROTO_APR08
+  item = GuiTextNew("Select a retail Crash Bandicoot disc image to import.", 0);
+#else
+  item = GuiTextNew("Select a retail or prototype Crash Bandicoot disc image to import.", 0);
+#endif
+  item->flags |= GUI_FLAGS_READONLY;
+  GuiAddChild(dialog, item);
+  
+  assets->boot_msg = GuiTextNew("", 0);
+  assets->boot_msg->flags |= GUI_FLAGS_READONLY;
+  GuiAddChild(dialog, assets->boot_msg);
+
+  assets->chooser = GuiFileChooserNew(".iso", 0);
+  row = GuiFileChooserRow(assets->chooser);
+  GuiAddChild(dialog, assets->chooser);
+
+  assets->import = GuiButtonNew("Import ISO", GuiAssetsImport);
+  assets->import->flags |= GUI_FLAGS_SAMELINE;
+  GuiAddChild(row, assets->import);
+  
+  assets->close = GuiButtonNew("Close", GuiAssetsClose);
+  assets->close->flags |= GUI_FLAGS_SAMELINE;
+  GuiAddChild(row, assets->close);
+  
+  assets->status = GuiTextNew("", 0);
+  assets->status->flags |= GUI_FLAGS_READONLY;
+  GuiAddChild(dialog, assets->status);
+  
+  assets->start = GuiButtonNew("Start game", GuiAssetsStart);
+  GuiAddChild(dialog, assets->start);
+  
+  assets->quit = GuiButtonNew("Quit", GuiAssetsQuit);
+  GuiAddChild(dialog, assets->quit);
+  
+  return dialog;
+}
+
 static gui_item* GuiObjView(void*);
 
 static void GuiSelectObject(gool_object *obj) {
@@ -860,6 +1074,138 @@ static gui_item *GuiLevelView() {
   gui_ctxt.zone_tree = item;
   GuiAddChild(grid, item);
   GuiAddChild(view, grid);
+  return view;
+}
+
+/* Warp view update callbacks */
+static void GuiWarpLevel(gui_item *item) {
+  const ns_ldat_meta *level;
+
+  level = item->user;
+  if (NSFilesExist(level->lid, level->variant) != 1) {
+    ExtStatus(&ext_ctxt, "Cannot read streams for level %02X: %s", 
+      level->lid, strerror(errno));
+    return;
+  }
+  ExtStatus(&ext_ctxt, "%s", "");
+  NSResetTexturePages();
+#ifdef CFLAGS_PROTO_APR08
+  ns_next_variant = level->variant;
+#endif
+  next_lid = level->lid;
+}
+
+/** Warp view control helpers **/
+static int GuiWarpRow(int idx, const ns_ldat_meta *row[2]) {
+  const ns_ldat_meta *levels;
+  lid_t lid;
+  int retail;
+
+  levels = level_metas[idx];
+  lid = levels[0].lid;
+  row[0] = row[1] = 0;
+  /* check if NSF/NSD files exist for this lid in the main streams directory */
+  retail = NSFilesExist(lid, NS_VARIANT_RETAIL);
+  if (retail < 0)
+    return -1;
+#ifdef CFLAGS_PROTO_APR08
+  /* check if the Apr08 prototype NSF/NSD files exist for this lid */
+  int apr08, match;
+  apr08 = NSFilesExist(lid, NS_VARIANT_APR08);
+  if (apr08 < 0)
+    return -1;
+  /* when both copies exist and are matching, the apr08 variants
+     must have been copied into the main streams directory for completeness;
+     in this case, only display the prototype copy in the first column */
+  if (retail == 1 && apr08 == 1) {
+    match = NSFilesMatch(lid, NS_VARIANT_RETAIL, NS_VARIANT_APR08);
+    if (match == 1)
+      retail = 0;
+    else if (match < 0)
+      return -1;
+  }
+#endif
+  /* determine which row entries to display */
+  if (retail == 1)
+    row[0] = &levels[0];
+#ifdef CFLAGS_PROTO_APR08
+  else if (apr08 == 1)
+    row[0] = &levels[1];
+  if (retail == 1 && apr08 == 1)
+    row[1] = &levels[1];
+#endif
+  return row[0] != 0;
+}
+
+static gui_item *GuiWarpList(void) {
+  const ns_ldat_meta *row[2], *level;
+  gui_item *list, *grid, *item;
+  char label[96];
+  int i, j, res;
+
+  list = GuiWindowNew("Warp levels");
+  grid = 0;
+  for (i=0;i<level_metas_count;i++) {
+    /* determine which row entries exist for this level */
+    res = GuiWarpRow(i, row);
+    if (res < 0)
+      ExtStatus(&ext_ctxt, "Cannot read streams for level %02X: %s", 
+        level_metas[i][0].lid, strerror(errno));
+    if (!row[0])
+      continue;
+    /* create and add the table to the list if it doesn't exist yet */
+    if (!grid) {
+      grid = GuiGridNew(2, 0);
+      GuiAddChild(list, grid);
+    }
+    /* increment the row count for the grid */
+    grid->g->row_count++;
+    /* add each cell in the row to the grid */
+    for (j=0;j<2;j++) {
+      level = row[j];
+      if (level) {
+        /* create a button in the grid cell for this level/variant;
+           display the lid, name, and variant */
+        sprintf(label, "%02X  %s%s", level->lid, level->name,
+                level->variant == NS_VARIANT_APR08 ? " (Apr08 proto)" : "");
+        item = GuiButtonNew(label, GuiWarpLevel);
+        item->user = (void*)level;
+      }
+      else /* empty item so we have something in the grid cell */
+        item = GuiItemNew();
+      GuiAddChild(grid, item);
+    }
+  }
+  return list;
+}
+
+/** Warp view functions **/
+static void GuiWarpViewRefresh(void) {
+  gui_item *list;
+
+  if (!gui_ctxt.warp_list)
+    return;
+  list = GuiWarpList();
+  GuiItemReplace(gui_ctxt.warp_list, list);
+  gui_ctxt.warp_list = list;
+}
+
+/** Warp view implementation **/
+static gui_item *GuiWarpView(void) {
+  gui_item *view, *item;
+
+  view = GuiGroupNew();
+  
+  item = GuiTextNew("Click a level to warp.", 0);
+  item->flags |= GUI_FLAGS_READONLY;
+  GuiAddChild(view, item);
+
+  item = GuiButtonNew("Import retail or prototype ISO", GuiAssetsOpen);
+  GuiAddChild(view, item);
+
+  gui_ctxt.warp_list = GuiWarpList();
+  GuiAddChild(view, gui_ctxt.warp_list);
+  
   return view;
 }
 
@@ -1460,7 +1806,7 @@ static void GuiWgSelectionSection(gui_item *grid) {
   item->flags |= GUI_FLAGS_FORM | GUI_FLAGS_SAMELINE;
   GuiAddChild(row, item);
   
-  item = GuiListNew(2, "Winding");
+  item = GuiListNew(2, "Winding", 0);
   GuiGated(item, WG_FLAGS_MANUAL, 
     "Vertex-to-corner permutation of the UV triangle");
   item->flags |= GUI_FLAGS_FORM;
@@ -1558,7 +1904,7 @@ static void GuiWgEditSection(gui_item *grid) {
   item->flags |= GUI_FLAGS_FORM | GUI_FLAGS_SAMELINE;
   GuiAddChild(row, item);
 
-  item = GuiListNew(3, 0);
+  item = GuiListNew(3, 0, 0);
   GuiGated(item, WG_FLAGS_MANUAL, 
     "Textures used in this zone; click to apply to the selected new polygon");
   item->l->height = 220.0f;
@@ -1930,7 +2276,7 @@ static gui_item *GuiRoot() {
   gui_item *root, *status;
   gui_item *tabs;
   gui_item *disp_view, *debug_view, *level_view;
-  gui_item *geom_view, *cam_view;
+  gui_item *geom_view, *cam_view, *warp_view;
 
   root = GuiWindowNew("Diagnostics");
   root->flags |= GUI_FLAGS_STATUSBAR;
@@ -1943,18 +2289,21 @@ static gui_item *GuiRoot() {
   level_view = GuiLevelView();
   geom_view = GuiWorldGeomView();
   cam_view = GuiCameraView();
+  warp_view = GuiWarpView();
   
   GuiAddLabel(disp_view, "Display");
   GuiAddLabel(debug_view, "GOOL");
   GuiAddLabel(level_view, "Level");
   GuiAddLabel(geom_view, "Geometry");
   GuiAddLabel(cam_view, "Camera");
+  GuiAddLabel(warp_view, "Warp");
 
   GuiAddChild(tabs, disp_view);
   GuiAddChild(tabs, debug_view);
   GuiAddChild(tabs, level_view);
   GuiAddChild(tabs, geom_view);
   GuiAddChild(tabs, cam_view);
+  GuiAddChild(tabs, warp_view);
 
   status = GuiTextNew("", 0);
   status->flags |= GUI_FLAGS_READONLY;
@@ -2132,7 +2481,8 @@ static gui_font *GuiCreateTitleFont(void) {
 }
 
 /** Main GUI functions **/
-static void GuiFpsOverlay(void) {
+static void GuiExtraDraw(void) {
+  GuiItem(gui_ctxt.assets_dialog);
   if (ext_config.show_fps) 
     GuiIgFpsOverlay();
 }
@@ -2145,17 +2495,38 @@ void GuiInit() {
   gui_ctxt.default_style = *igGetStyle();
   gui_ctxt.title_font = GuiCreateTitleFont();
   gui_ctxt.root = GuiRoot();
+  gui_ctxt.assets_dialog = GuiAssetsDialog();
   gui_ctxt.sel_obj = 0;
   gui_ctxt.prev_zone = 0;
   gui_ctxt.zone_tree_invalid = 1;
   gui_ctxt.wg_view.tex_sel = -1;
   gui_ctxt.wg_icon_count = -1;
-  GuiIgExtraDraw = GuiFpsOverlay;
+  GuiIgExtraDraw = GuiExtraDraw;
 }
+
+extern int GLRefreshGuiFont(void);
 
 void GuiUpdate() {
   gool_object *sel_obj;
-  
+
+  if (!ns.inited) {
+    if (!gui_ctxt.boot) {
+      GuiSetVisible(gui_ctxt.assets_dialog, 1);
+      gui_ctxt.boot = 1;
+    }
+    return;
+  }
+  else {
+    if (gui_ctxt.boot) {
+      GuiSetVisible(gui_ctxt.assets_dialog, 0);
+      gui_ctxt.boot = 0;
+      if (!gui_ctxt.title_font) {
+        gui_ctxt.title_font = GuiCreateTitleFont();
+        if (gui_ctxt.title_font)
+          GLRefreshGuiFont();
+      }
+    }
+  }
   sel_obj = ExtGetSelectedObject(&ext_ctxt);
   if (gui_ctxt.object_tree && gui_ctxt.sel_obj != sel_obj)
     GuiSelectObject(sel_obj);
@@ -2188,5 +2559,7 @@ void GuiDraw() {
     GuiIgDefaultStyle();
     GuiFontApply(0);
   }
+  if (!ns.inited) 
+    GuiSetVisible(gui_ctxt.root, 0);
   GuiIgDraw(gui_ctxt.root);
 }

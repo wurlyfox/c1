@@ -11,7 +11,7 @@ typedef struct {
   uint32_t held_prev2;
 } pad;
 
-extern void PadInit(int count);
+extern void PadSetup(int count);
 extern void PadUpdate();
 
 #endif /* _PAD_H_ */

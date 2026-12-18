@@ -19,6 +19,7 @@
 #define GUI_FLAGS_BUTTON       1024 
 #define GUI_FLAGS_HSCROLL      2048 
 #define GUI_FLAGS_STATUSBAR    4096 
+#define GUI_FLAGS_FOCUS        8192
 
 typedef struct _gui_item gui_item;
 
@@ -39,6 +40,7 @@ typedef enum {
   header = 14,
   toggle = 15,
   image = 16,
+  filechooser = 17,
 } gui_type;
 
 typedef union {
@@ -117,15 +119,32 @@ typedef struct {
 } gui_toggle;
 
 typedef struct {
+  /* internal data list */
+  list_t *cur, *prev;
+  /* bound (external) data list */
+  list_t *data;
+  /* mapping */
+  gui_node_map_t map;
+  gui_node_unmap_t unmap;
+} gui_list_sync;
+
+typedef struct {
   int type; 
-  float height; 
-  int clicked; 
+  /* state */
   gui_item *selected;
   void *data;
+  /* handlers */
+  gui_handler_t select;
+  /* config */
   gui_ptype *ptype;
+  float height;
+  /* synced data */
+  gui_list_sync sync;
 } gui_list;
 
 typedef gui_list gui_tab;
+
+
 
 typedef struct {
   /* internal data tree */
@@ -165,6 +184,23 @@ typedef struct {
   float header_weight;
 } gui_grid;
 
+typedef struct {
+  /* state */
+  char dir[1024];
+  char file[256];
+  char ext[16]; 
+  list_t *names; 
+  /* handlers */
+  gui_handler_t select;
+  /* config */
+  float height;
+  /* items */
+  gui_item *dir_text;
+  gui_item *file_text;
+  gui_item *file_list;
+  gui_item *row;
+} gui_filechooser;
+
 #define GUI_GLYPH_SIZE 16
 #define GUI_GLYPH_COUNT 95
 
@@ -201,6 +237,7 @@ typedef struct _gui_item {
     gui_grid *g;
     gui_toggle *tg;
     gui_image *im;
+    gui_filechooser *fc;
     void *d;
   };
   gui_handler_t update; /* called every frame before drawing */
@@ -241,7 +278,7 @@ extern gui_item *GuiScalarNew(int type, void *data, gui_ptype *ptype, char *labe
 extern gui_item *GuiScalarVecNew(int type, void *data, gui_ptype *ptype, int count, char *fmt, char *label);
 extern gui_item *GuiSeparatorNew();
 extern gui_item *GuiHeaderNew(char *label, int open);
-extern gui_item *GuiListNew(int type, char *label);
+extern gui_item *GuiListNew(int type, char *label, gui_list_sync *sync);
 extern gui_item *GuiComboNew(char *label, void *data, gui_ptype *ptype, const char **options, int count);
 extern gui_item *GuiGridNew(int column_count, int row_count);
 extern gui_item *GuiTabNew(int type, char *label);
@@ -249,12 +286,18 @@ extern gui_item *GuiNodeNew(void *data, gui_data_unparse_t unparse);
 extern gui_item *GuiTreeNew(gui_handler_t select, gui_tree_sync *sync);
 extern gui_item *GuiColorNew(void *data, void (*unparse)(void*, float[3]), void (*parse)(float[3], void*));
 extern gui_item *GuiImageNew(float size, gui_image_get_t get);
+extern gui_item *GuiFileChooserNew(const char *ext, gui_handler_t select);
+extern gui_item *GuiFileChooserRow(gui_item *item);
+extern void GuiFileChooserPath(gui_item *item, char *path);
 
-
+extern gui_list_sync gui_list_string_sync;
 extern void GuiListSync(gui_item *item, int flags);
 
 extern void GuiSetTip(gui_item *item, char *tip);
 extern void GuiSetEnabled(gui_item *item, int enabled);
+extern void GuiSetVisible(gui_item *item, int visible);
+extern void GuiSetFocus(gui_item *item, int focus);
+extern int GuiDoubleClicked();
 
 extern gui_font *GuiFontNew(const gui_glyph *glyphs, const gui_font_options *options);
 extern void GuiFontApply(gui_font *font);

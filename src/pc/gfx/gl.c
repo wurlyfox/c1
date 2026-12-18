@@ -89,6 +89,11 @@ void GLKillGui() {
   GuiFontClear();
   ImGui_ImplOpenGL2_Shutdown();
 }
+
+int GLRefreshGuiFont(void) {
+  ImGui_ImplOpenGL2_DestroyFontsTexture();
+  return ImGui_ImplOpenGL2_CreateFontsTexture();
+}
 #endif
 
 int textures_inited=0;
@@ -651,9 +656,9 @@ void GLClear() {
   GLSWFrustum();
   if (!(cur_display_flags & 0x80000)) {
     /* fill bg color(s) */
-    header = (zone_header*)cur_zone->items[0];
-    fh = header->sky_color_fill_height;
     if (cur_display_flags & 0x2000) {
+      header = (zone_header*)cur_zone->items[0];
+      fh = header->sky_color_fill_height;
       fill = sky_color;
       GLDrawRect(0,  12+0, 512,     fh, fill.r, fill.g, fill.b); /* top color */
       fill = header->ground_color;

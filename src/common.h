@@ -1,12 +1,13 @@
 #ifndef _COMMON_H_
 #define _COMMON_H_
 
-#ifndef PSX
 #include <stdint.h>
 #include <stddef.h>
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
+#ifdef PSX
+#include <sys/types.h>
 #endif
 
 /* default compilation settings */
@@ -83,9 +84,12 @@
 #define LID_PINSTRIPE         0x8
 #define LID_NSANITYBEACH      0x9
 #define LID_PAPUPAPU          0xA
+#define LID_0B                0xB
 #define LID_JUNGLEROLLERS     0xC
+#define LID_0D                0xD
 #define LID_BOULDERS          0xE
 #define LID_UPSTREAM          0xF
+#define LID_10                0x10
 #define LID_HOGWILD           0x11
 #define LID_THEGREATGATE      0x12
 #define LID_BOULDERDASH       0x13

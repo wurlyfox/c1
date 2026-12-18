@@ -12,6 +12,11 @@ typedef struct {
   list_node_t *tail;
 } list_t;
 
+typedef struct list_delta {
+  int op;
+  void *value;
+  void *prev;
+} list_delta_t;
 
 #define _list_iter(i,t,l,f,nx,n,c,p,inc) \
 i; \
@@ -120,6 +125,7 @@ extern list_t *list_alloc();
 extern void list_free(list_t *list, int flags);
 extern void list_init(list_t *list);
 extern list_t *list_new();
+extern list_t *list_copy(list_t *list, int flags);
 
 extern void list_append_node(list_t *list, list_node_t *node);
 extern void list_insert_node(list_t *list, list_node_t *prev, list_node_t *node);
@@ -147,6 +153,9 @@ extern list_t *list_distinct(list_t *src);
 extern int list_swap(list_t *list, void *ldata, void *rdata);
 extern list_t *list_intersection(list_t *src, list_t *dst, void *(*map_eq)(void*,void*));
 extern list_t *list_difference(list_t *src, list_t *dst, int (*eq)(void*,void*));
+extern int list_eq(list_t *a, list_t *b, int (*eq)(void*,void*));
+extern void list_sort(list_t *list, int (*cmp)(void*,void*));
+extern list_t *list_changes(list_t *src, list_t *dst);
 
 extern char *list_str(list_t *list);
 

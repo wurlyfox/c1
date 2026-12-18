@@ -298,15 +298,14 @@ void RGpuResetOT(void *ot, int len) {
   }
 }
 
-extern int ZoneQueryOctree(zone_rect*,bound*,zone_query_results*);
 extern int PlotQueryWalls(zone_query*,bound*,int,int,int,int,int,int);
 extern void PlotWall(int,int);
-extern void FindFloorY(gool_object*,zone_query*,bound*,bound*,int32_t,int32_t,
-  int(*func)(gool_object*,uint16_t,int,int),zone_query_summary*);
-extern void FindCeilY(gool_object*,zone_query*,bound*,bound*,int,int,int32_t,int32_t);
+extern void FindFloorY(gool_object*,zone_query*,bound*,bound*,int32_t,zone_query_summary*,
+  int32_t,int(*func)(gool_object*,uint32_t));
+extern int FindCeilY(gool_object*,zone_query*,bound*,bound*,int,int,int32_t);
 
-int RZoneQueryOctree(zone_rect *rect, bound *bound, zone_query_results *results) {
-  return ZoneQueryOctree(rect, bound, results);
+int RZoneQueryOctree(zone_rect *rect, bound *bound, zone_query_results *results, int result_count) {
+  return result_count + ZoneQueryOctree(rect, bound, results, result_count);
 }
 
 int RPlotQueryWalls(
@@ -331,20 +330,20 @@ void RFindFloorY(
   zone_query *query,
   bound *nodes_bound,
   bound *collider_bound,
-  int16_t max_y,
-  int16_t default_y,
-  int (*func)(gool_object*, uint16_t, int, int),
-  zone_query_summary *summary) {
-  FindFloorY(obj, query, nodes_bound, collider_bound, max_y, default_y, func, summary);
+  int32_t max_y,
+  zone_query_summary *summary,
+  int32_t default_y,
+  int (*func)(gool_object*, uint32_t)) {
+  FindFloorY(obj, query, nodes_bound, collider_bound, max_y, summary, default_y, func);
 }
 
 int RFindCeilY(
   gool_object *obj,
   zone_query *query,
   bound *nodes_bound,
-  bound *collider_bound
+  bound *collider_bound,
   int type_a,
   int type_b,
-  int16_t default_y) {
+  int32_t default_y) {
   return FindCeilY(obj, query, nodes_bound, collider_bound, type_a, type_b, default_y);
 }

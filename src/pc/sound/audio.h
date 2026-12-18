@@ -3,6 +3,8 @@
 
 #include "common.h"
 
+#define SW_KEY_ON_ENV_OFF 3
+
 extern void SwAudioInit();
 extern void SwAudioKill();
 extern void SwSetMVol(uint32_t vol);

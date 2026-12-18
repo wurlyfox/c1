@@ -42,6 +42,19 @@ list_t *list_new() {
   return list;
 }
 
+list_t *list_copy(list_t *list, int flags) {
+  list_t *copy;
+  void *d;
+
+  if (!(flags & 1)) {
+    copy = list_new();
+    *copy = *list;
+    return copy;
+  }
+  copy = list_map(list, d, d);
+  return copy;
+}
+
 void list_append_node(list_t *list, list_node_t *node) {
   if (!list->tail) {
     list->head = node;
@@ -320,6 +333,129 @@ list_t *list_difference(list_t *src, list_t *dst, int (*eq)(void*,void*)) {
     }
   }
   return list;
+}
+
+int list_eq(list_t *a, list_t *b, int (*eq)(void*,void*)) {
+  list_node_t *na, *nb;
+
+  if (eq) {
+    for (na=a->head,nb=b->head;na&&nb;na=na->next,nb=nb->next) {
+      if (!eq(na->data, nb->data)) 
+        return 0;
+    }
+  }
+  else {
+    for (na=a->head,nb=b->head;na&&nb;na=na->next,nb=nb->next) {
+      if (na->data != nb->data) 
+        return 0;
+    }
+  }
+  return !(na || nb);
+}
+
+static list_node_t *list_mid_node(list_t *list) {
+  list_node_t *n, *mid;
+
+  mid = n = list->head;
+  while (n->next && n->next->next) {
+    mid = mid->next;
+    n = n->next->next;
+  }
+  return mid;
+}
+
+void list_sort(list_t *list, int (*cmp)(void*,void*)) {
+  list_t p[3] = {0};
+  list_node_t *pivot, *n, *next;
+  int r, i;
+
+  if (!list->head || !list->head->next)
+    return;
+  pivot = list_mid_node(list);
+  list_for_each_node_safe(list, n, next) { 
+    n->next = 0;
+    r = (n == pivot) ? 0 : cmp(n->data, pivot->data);
+    i = r + 1;
+    if (p[i].tail) { 
+      p[i].tail->next = n;
+      n->prev = p[i].tail;
+    }
+    else {
+      p[i].head = n;
+      n->prev = 0;
+    }
+    p[i].tail = n;
+  }
+  list_sort(&p[0], cmp);
+  list_sort(&p[2], cmp);
+  if (p[0].tail) p[0].tail->next = p[1].head;
+  if (p[1].head) p[1].head->prev = p[0].tail;
+  if (p[1].tail) p[1].tail->next = p[2].head;
+  if (p[2].head) p[2].head->prev = p[1].tail;
+  list->head = p[0].head ? p[0].head : p[1].head;
+  list->tail = p[2].tail ? p[2].tail : p[1].tail;
+}
+
+/**
+ * get a list of the differences between 2 lists of nodes
+ *
+ * nodes are considered equal if their datas are equal
+ *
+ * differences will consist of
+ *  op=1:add, op=2:remove, op=3:move
+ * the list of differences, applied in order, transforms the first list into
+ * the second (each add/move places its value after 'prev' in the list as
+ * it is at that point; prev is 0 for the head)
+ *
+ * \param src - source list (null is treated as empty)
+ * \param dst - dest list
+ * \returns list_t* - list of differences (list_delta_t)
+ */
+list_t *list_changes(list_t *src, list_t *dst) {
+  list_t *dl, *sr;
+  list_node_t *cur;
+  list_delta_t *delta;
+  void *d, *prev;
+
+  dl = list_new();
+  sr = list_new();
+  if (src) {
+    list_for_each(src, d) {
+      list_append(sr, d);
+    }
+    /* remove src only values */
+    list_for_each(src, d) {
+      if (list_contains(dst, d))
+        continue;
+      delta = (list_delta_t*)malloc(sizeof(list_delta_t));
+      delta->op = 2;
+      delta->value = d;
+      delta->prev = 0;
+      list_append(dl, delta);
+      list_remove(sr, d);
+    }
+  }
+  /* add or move values so that the order matches dst */
+  prev = 0;
+  cur = sr->head;
+  list_for_each(dst, d) {
+    if (cur && cur->data == d) {
+      cur = cur->next;
+    }
+    else {
+      delta = (list_delta_t*)malloc(sizeof(list_delta_t));
+      delta->op = list_contains(sr, d) ? 3 : 1;
+      delta->value = d;
+      delta->prev = prev;
+      list_append(dl, delta);
+      if (delta->op == 3)
+        list_remove(sr, d);
+      list_insert(sr, prev, d);
+    }
+    prev = d;
+  }
+  list_free(sr, 1);
+  return dl;
 }
 
 char list_str_buf[8192];

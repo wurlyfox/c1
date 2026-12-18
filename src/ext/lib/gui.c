@@ -1,4 +1,5 @@
 #include "gui.h"
+#include "fs.h"
 #define CIMGUI_DEFINE_ENUMS_AND_STRUCTS
 #include "cimgui.h"
 #include <limits.h>
@@ -76,6 +77,8 @@ gui_text def_text = { .maxlen = 128 };
 gui_scalar def_scalar = { 0 };
 gui_list def_list = { 0 };
 gui_tree_sync def_tree_sync = { 0 };
+gui_list_sync def_list_sync = { 0 };
+
 
 int GuiGetInt(void *data, gui_ptype *ptype) {
   if (ptype->is_float) {
@@ -174,6 +177,10 @@ void GuiItemFree(gui_item *item, int free_children) {
     if (item->tr->sync.prev) 
       tree_node_free(item->tr->sync.prev, 1);
   }
+  if (item->type == list && item->l->sync.prev)
+    list_free(item->l->sync.prev, 1);
+  if (item->type == filechooser)
+    list_free(((gui_filechooser*)item->d)->names, 3);
   if (item->tip)
     free(item->tip);
   if (item->d)
@@ -235,12 +242,19 @@ gui_item *GuiGroupNew() {
 
 gui_item *GuiTextNew(char *str, char *label) {
   gui_item *item;
+  size_t len;
 
   item = GuiItemNew();
   item->type = text;
-  item->t = (gui_text*)malloc(sizeof(gui_text)+def_text.maxlen+4);
+  len = def_text.maxlen;
+  if ((size_t)str > 0 && (size_t)str < 65536) {
+    len = (size_t)str;
+    str = 0;
+  }
+  item->t = (gui_text*)malloc(sizeof(gui_text)+len+4);
   *item->t = def_text;
-  if (str) { snprintf(item->t->str, def_text.maxlen, "%s", str); }
+  item->t->maxlen = len;
+  if (str) { snprintf(item->t->str, len, "%s", str); }
   if (label) { GuiAddLabel(item, label); }
   return item;
 }
@@ -279,7 +293,7 @@ gui_item *GuiScalarVecNew(int type, void *data, gui_ptype *ptype, int count, cha
   return item;
 }
 
-gui_item *GuiListNew(int type, char *label) {
+gui_item *GuiListNew(int type, char *label, gui_list_sync *sync) {
   gui_item *item;
 
   item = GuiItemNew();
@@ -288,6 +302,8 @@ gui_item *GuiListNew(int type, char *label) {
   *item->l = def_list;
   item->l->type = type;
   item->l->selected = 0;
+  item->l->sync = sync ? *sync : def_list_sync;
+  item->l->sync.cur = item->l->sync.prev = 0;
   if (label) { GuiAddLabel(item, label); }
   return item;
 }
@@ -310,7 +326,7 @@ gui_item *GuiComboNew(char *label, void *data, gui_ptype *ptype, const char **op
   gui_item *item, *child;
   int i;
 
-  item = GuiListNew(1, label);
+  item = GuiListNew(1, label, 0);
   for (i=0;i<count;i++) {
     child = GuiTextNew((char*)options[i], 0);
     child->flags |= GUI_FLAGS_READONLY;
@@ -450,6 +466,64 @@ gui_item *GuiGridNew(int column_count, int row_count) {
   return item;
 }
 
+static void GuiFileListSelect(gui_item *item);
+static void GuiFileListUpdate(gui_item *item);
+
+gui_item *GuiFileChooserNew(const char *ext, gui_handler_t select) {
+  gui_item *item, *ch;
+  gui_filechooser *fc;
+
+  item = GuiItemNew();
+  item->type = filechooser;
+  fc = (gui_filechooser*)calloc(1, sizeof(gui_filechooser));
+  fc->select = select;
+  fc->names = list_new();
+  fc->height = 260.0f;
+  if (ext)
+    strcpy(fc->ext, ext);
+  if (!getcwd(fc->dir, sizeof(fc->dir)))
+    strcpy(fc->dir, ".");
+  /* directory text */
+  ch = GuiTextNew((char*)sizeof(fc->dir), 0);
+  ch->t->data = fc->dir;
+  ch->flags |= GUI_FLAGS_FORM;
+  GuiAddLabel(ch, "Directory");
+  GuiAddChild(item, ch);
+  fc->dir_text = ch;
+  /* file list */
+  ch = GuiListNew(3, 0, &gui_list_string_sync);
+  ch->l->sync.data = fc->names;
+  ch->l->height = fc->height;
+  ch->l->select = GuiFileListSelect;
+  ch->update = GuiFileListUpdate;
+  GuiAddChild(item, ch);
+  fc->file_list = ch;
+  /* file row */
+  fc->row = GuiGroupNew();
+  GuiAddChild(item, fc->row);
+  /* file text */
+  ch = GuiTextNew((char*)sizeof(fc->file), 0);
+  ch->t->data = fc->file;
+  ch->flags |= GUI_FLAGS_FORM;
+  GuiAddLabel(ch, "File");
+  GuiAddChild(fc->row, ch);
+  fc->file_text = ch;
+  item->fc = fc;
+  return item;
+}
+
+gui_item *GuiFileChooserRow(gui_item *item) {
+  return item->fc->row;
+}
+
+void GuiFileChooserPath(gui_item *item, char *path) {
+  path[0] = 0;
+  if (!item->fc->file[0])
+    return;
+  strcpy(path, item->fc->dir);
+  path_append(path, item->fc->file);
+}
+
 void GuiSetTip(gui_item *item, char *tip) {
   if (item->tip) 
     free(item->tip);
@@ -461,9 +535,26 @@ void GuiSetEnabled(gui_item *item, int enabled) {
   else item->flags |= GUI_FLAGS_DISABLED;
 }
 
+void GuiSetVisible(gui_item *item, int visible) {
+  if (visible) item->flags |= GUI_FLAGS_VISIBLE;
+  else item->flags &= ~GUI_FLAGS_VISIBLE;
+}
+
+void GuiSetFocus(gui_item *item, int focus) {
+  if (focus) item->flags |= GUI_FLAGS_FOCUS;
+  else item->flags &= ~GUI_FLAGS_FOCUS;
+}
+
+int GuiDoubleClicked() {
+  return igIsMouseDoubleClicked_Nil(ImGuiMouseButton_Left);
+}
+
+static float GuiItemWidth(gui_item *item);
+
 static void GuiItemLabel(gui_item *item, char *id) {
   ImVec2 avail, label_size;
-  float x, lw, x0;
+  gui_item *next;
+  float x, lw, x0, trailing;
 
   x = 0.0f;
   if (item->label && item->label->str[0] != '#') {
@@ -480,8 +571,15 @@ static void GuiItemLabel(gui_item *item, char *id) {
       lw = limit(lw, label_size.x+12.0f, avail.x*0.65f);
       igText(item->label->str);
       igSameLine(x0 + lw, 0.0f);
-      if (!(item->next && (item->next->flags & GUI_FLAGS_SAMELINE)))
-        igSetNextItemWidth(-1.0f);
+      trailing = 0.0f;
+      for (next=item->next;next;next=next->next) {
+        if (!(next->flags & GUI_FLAGS_VISIBLE))
+          continue;
+        if (!(next->flags & GUI_FLAGS_SAMELINE))
+          break;
+        trailing += GuiItemWidth(next) + igGetStyle()->ItemSpacing.x;
+      }
+      igSetNextItemWidth(-1.0f - trailing);
     }
     else {
       igText(item->label->str);
@@ -491,13 +589,12 @@ static void GuiItemLabel(gui_item *item, char *id) {
   strcpy(id, "##selection");
 }
 
-static void GuiItemRightAlign(gui_item *item) {
+static float GuiItemWidth(gui_item *item) {
   ImGuiStyle *style;
-  ImVec2 avail, size;
-  float w, x, m;
+  ImVec2 size;
+  float w;
 
   style = igGetStyle();
-  igGetContentRegionAvail(&avail);
   switch (item->type) {
   case text:
     igCalcTextSize(&size, item->t->str, 0, 0, -1.0f);
@@ -505,7 +602,7 @@ static void GuiItemRightAlign(gui_item *item) {
     break;
   case button:
     /* measure button text + default frame padding */
-    igCalcTextSize(&size, item->b->str, 0, 0, -1.0f);
+    igCalcTextSize(&size, item->b->str, 0, 1, -1.0f);
     w = size.x + style->FramePadding.x * 2.0f;
     break;
   case toggle:
@@ -529,6 +626,17 @@ static void GuiItemRightAlign(gui_item *item) {
     w = igCalcItemWidth();
     break;
   }
+  return w;
+}
+
+static void GuiItemRightAlign(gui_item *item) {
+  ImGuiStyle *style;
+  ImVec2 avail;
+  float w, x, m;
+
+  style = igGetStyle();
+  igGetContentRegionAvail(&avail);
+  w = GuiItemWidth(item);
   m = max(style->ItemSpacing.x, 0.0f);
   x = igGetCursorPosX() + avail.x - w - 2*m;
   if (x > igGetCursorPosX()) {
@@ -564,6 +672,87 @@ void GuiListSync(gui_item *item, int flags) {
     GuiSetInt(list->data, list->ptype, cur_idx);
   }
 }
+
+static gui_item *GuiListItem(gui_item *item, void *data) {
+  gui_item *it;
+
+  for_each_child(item, it) {
+    if (item->l->sync.unmap(it) == data)
+      return it;
+  }
+  return 0;
+}
+
+/**
+ * sync changes for a data bound list
+ */
+static void GuiListDataSync(gui_item *item) {
+  gui_list_sync *sync;
+  list_t *deltas;
+  list_delta_t *delta;
+  gui_item *nitem, *prev;
+
+  sync = &item->l->sync;
+  if (!sync->map || !sync->unmap || !sync->data)
+    return;
+  sync->cur = sync->data;
+  deltas = list_changes(sync->prev, sync->cur);
+  list_for_each(deltas, delta) {
+    switch (delta->op) {
+    case 1: /* add */
+      nitem = sync->map(delta->value, 0);
+      prev = GuiListItem(item, delta->prev);
+      GuiInsertChild(item, prev, nitem);
+      break;
+    case 2: /* remove */
+      nitem = GuiListItem(item, delta->value);
+      if (!nitem) break;
+      if (item->l->selected == nitem)
+        item->l->selected = 0;
+      GuiRemoveChild(item, nitem);
+      GuiItemFree(nitem, 1);
+      break;
+    case 3: /* move */
+      nitem = GuiListItem(item, delta->value);
+      if (!nitem) break;
+      GuiRemoveChild(item, nitem);
+      prev = GuiListItem(item, delta->prev);
+      GuiInsertChild(item, prev, nitem);
+      break;
+    }
+  }
+  list_free(deltas, 3);
+  if (sync->prev)
+    list_free(sync->prev, 1);
+  sync->prev = list_copy(sync->cur, 1);
+}
+
+/* sync impl for string lists */
+static int GuiListStringUnparse(void *data, char *str) {
+  return 1;
+}
+
+static gui_item *GuiListStringMap(void *data, void **c_mapped) {
+  gui_item *item;
+  size_t len;
+
+  len = strlen((char*)data);
+  item = GuiTextNew((char*)(len + 1), 0);
+  strcpy(item->t->str, (char*)data);
+  item->flags |= GUI_FLAGS_READONLY | GUI_FLAGS_BUTTON;
+  item->t->data = data;
+  item->t->dtype.unparse = GuiListStringUnparse;
+  return item;
+}
+
+static void *GuiListStringUnmap(gui_item *item) {
+  return item->t->data;
+}
+
+gui_list_sync gui_list_string_sync = {
+  .map = GuiListStringMap,
+  .unmap = GuiListStringUnmap
+};
 
 void *GuiNodeData(gui_item *item) { /* default _node_unmap */
   return item->label->data;
@@ -693,6 +882,10 @@ static void GuiWindow(gui_item *item) {
   int visible;
 
   name = item->label ? item->label->str : "";
+  if (!item->parent && (item->flags & GUI_FLAGS_FOCUS)) {
+    igSetNextWindowFocus();
+    item->flags &= ~GUI_FLAGS_FOCUS;
+  }
   if (!item->parent)
     visible = igBegin(name, 0, 0);
   else
@@ -867,7 +1060,8 @@ static void GuiImage(gui_item *item) {
     if (click) {
       if (pl) { 
         pl->selected = item; 
-        pl->clicked = 1; 
+        if (pl->select)
+          pl->select(item->parent);
       }
       else if (item->sync) 
         item->sync(item, GUI_SYNC_INTERNAL);
@@ -945,6 +1139,7 @@ static void GuiList(gui_item *item) {
   list = item->l;
   GuiItemLabel(item, id);
   res = 0;
+  GuiListDataSync(item);
   GuiListSync(item, 1);
   preview = "";
   if (list->type == 1 && list->selected) {
@@ -962,8 +1157,6 @@ static void GuiList(gui_item *item) {
   else if (list->type == 2)
     res = 1; /* radio group, laid out in a row */
   else if (list->type == 3) { /* grid of selectable items */
-    /* children must set list->clicked if they are clicked */
-    list->clicked = 0;
     if (!igBeginChild_Str(id, (ImVec2){0, list->height}, ImGuiChildFlags_Border, 0)) {
       igEndChild();
       return;
@@ -977,7 +1170,7 @@ static void GuiList(gui_item *item) {
   for_each_child(item, it) {
     if (list->type == 2 && it != item->child)
       igSameLine(0.0f, 10.0f); 
-    else if (list->type == 3 && it != item->child) {
+    else if (list->type == 3 && it->type == image && it != item->child) {
       igGetItemRectMax(&last);
       w = it->im->size + style->FramePadding.x * 2.0f;
       if (last.x + style->ItemSpacing.x + w <= right)
@@ -993,7 +1186,7 @@ static void GuiList(gui_item *item) {
   else if (list->type == 3)
     igEndChild();
   GuiListSync(item, 2);
-  if ((list->selected != prev || list->clicked) && item->sync) 
+  if (list->selected != prev && item->sync) 
     item->sync(item, GUI_SYNC_INTERNAL);
 }
 
@@ -1240,10 +1433,72 @@ static void GuiGrid(gui_item *item) {
   }
 }
 
+static void GuiFileListSelect(gui_item *item) {
+  gui_filechooser *fc;
+  gui_item *selected;
+  char *name;
+
+  fc = item->parent->fc;
+  selected = item->l->selected;
+  name = selected->t->str;
+  if (name_is_dir(name)) {
+    if (!GuiDoubleClicked()) {
+      item->l->selected = 0;
+      return;
+    }
+    path_append(fc->dir, name);
+    path_trim(fc->dir);
+  }
+  else {
+    strcpy(fc->file, name);
+    if (GuiDoubleClicked() && fc->select)
+      fc->select(item->parent);
+  }
+}
+
+static void GuiFileListUpdate(gui_item *item) {
+  gui_filechooser *fc;
+  list_t *names, *tmp;
+  gui_item *it;
+
+  fc = item->parent->fc;
+  names = dir_get_names(fc->dir, fc->ext);
+  list_sort(names, name_cmp);
+  if (!list_eq(names, fc->names, name_eq)) {
+    tmp = fc->names;
+    fc->names = names;
+    item->l->sync.data = fc->names;
+    names = tmp;
+  }
+  list_free(names, 3);
+  GuiListDataSync(item);
+  /* in case filename is typed, select the corresponding list item */
+  item->l->selected = 0;
+  for_each_child(item, it) {
+    if (!name_is_dir(it->t->str) && 
+        !strcmp(fc->file, it->t->str))
+      item->l->selected = it;
+  }
+}
+
+static void GuiFileChooser(gui_item *item) {
+  gui_filechooser *fc;
+  gui_item *child;
+
+  fc = (gui_filechooser*)item->d;
+  fc->file_list->l->height = fc->height;
+  GuiItem(fc->dir_text);
+  GuiItem(fc->file_list);
+  igPushID_Ptr(fc->row);
+  for (child=fc->row->child;child;child=child->next)
+    GuiItem(child);
+  igPopID();
+}
+
 void GuiItem(gui_item *item) {
   gui_list *plist;
   gui_item *sibling;
-  int disabled, idx;
+  int disabled, sel, idx;
 
   if (item->update) 
     item->update(item);
@@ -1257,17 +1512,20 @@ void GuiItem(gui_item *item) {
     igSameLine(0.0, -1.0f);
   if (item->flags & GUI_FLAGS_RIGHTALIGN)
     GuiItemRightAlign(item);
-  if (item->parent && item->parent->type == list && item->parent->l->type != 3) {
+  if (item->parent && item->parent->type == list && (item->parent->l->type != 3 || item->type != image)) {
     char id[16];
     plist = item->parent->l;
     strcpy(id, "##value");
-    if (plist->type == 2) {
-      if (igRadioButton_Bool(id, item == plist->selected))
-        plist->selected = item;
-    }
+    if (plist->type == 2)
+      sel = igRadioButton_Bool(id, item == plist->selected);
     else {
-      if (igSelectable_Bool(id, item == plist->selected, 0, def_size))
-        plist->selected = item;
+      sel = igSelectable_Bool(id, item == plist->selected,
+        ImGuiSelectableFlags_AllowDoubleClick, def_size);
+    }
+    if (sel) {
+      plist->selected = item;
+      if (plist->select)
+        plist->select(item->parent);
     }
     igSameLine(0.0, 0.0);
   }
@@ -1323,6 +1581,9 @@ void GuiItem(gui_item *item) {
     break;
   case image:
     GuiImage(item);
+    break;
+  case filechooser:
+    GuiFileChooser(item);
     break;
   }
   if (disabled) 

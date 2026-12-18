@@ -7,7 +7,7 @@
 
 #ifdef PSX
 #include "psx/r3000a.h"
-#define Volume SndVolume
+#define Volume SpuVolume
 #else
 #include "pc/gfx/soft.h"
 typedef struct {
@@ -20,10 +20,10 @@ typedef struct {
   uint32_t flags;
   uint32_t unknown;
   gool_object *obj;
-  int8_t delay_counter;
-  int8_t sustain_counter;
+  uint8_t trig_counter;
+  uint8_t counter;
   int16_t amplitude;
-  uint16_t case7val;
+  uint16_t delay_counter;
   int16_t pitch;
   vec r_trans;
   vec trans;
@@ -47,7 +47,7 @@ typedef struct {
 int voice_id_ctr;                /* 8005663C; gp[0x90] */
 Volume spatial_vol;              /* 80056640; gp[0x91] */
 #ifdef PSX
-char spu_alloc_top[SPU_MALLOC_SIZE]; /* 80056670; gp[0x9D] */
+char spu_alloc_top[SPU_MALLOC_RECSIZ]; /* 80056670; gp[0x9D] */
 #endif
 /* .bss */
 #ifdef PSX
@@ -57,7 +57,7 @@ audio_voice voices[24];          /* 80056804 */
 char keys_status[24];            /* 80056E64 */
 audio_voice_params voice_params; /* 80056E7C */
 
-#define master_voice voices[23]
+#define master_voice voice_params
 
 extern ns_struct ns;
 extern lid_t cur_lid;
@@ -93,12 +93,12 @@ int AudioInit() {
      so the size of the area at 80056670 will be SPU_MALLOC_RECSIZ*(0+1) bytes = SPU_MALLOC_RECSIZ bytes */
   SpuInitMalloc(0, spu_alloc_top);
   /* set default master volume for voices */
-  attr.mask = 3;
+  attr.mask = SPU_COMMON_MVOLL | SPU_COMMON_MVOLR;
   attr.mvol.left = 0x3FFF;
   attr.mvol.right = 0x3FFF;
   SpuSetCommonAttr(&attr);
   /* ... */
-  SpuSetTransferMode(0);
+  SpuSetTransferMode(SPU_TRANSFER_BY_DMA);
 #else
   SwAudioInit();
   /* route midi audio to voice 0 */
@@ -107,12 +107,12 @@ int AudioInit() {
   SwVoiceSetGain(0, 8.0f);
 #endif
   /* set inital values for master voice */
-  master_voice.delay_counter = 1;
-  master_voice.sustain_counter = 128;
+  master_voice.trig_counter = 1;
+  master_voice.counter = 128;
   master_voice.amplitude = 0x3FFF;
   master_voice.pitch = 0x1000;
   master_voice.obj = 0;
-  master_voice.case7val = 0;
+  master_voice.delay_counter = 0;
   master_voice.r_trans.x = 0;
   master_voice.r_trans.y = 0;
   master_voice.r_trans.z = 0;
@@ -152,12 +152,12 @@ int AudioKill() {
 #ifdef PSX
   SpuReverbAttr attr;
 
-  attr.mask = 7;
-  attr.mode = 0;
+  attr.mask = SPU_REV_MODE | SPU_REV_DEPTHL | SPU_REV_DEPTHR;
+  attr.mode = SPU_REV_MODE_OFF;
   attr.depth.left = 0;
   attr.depth.right = 0;
   SpuSetReverbModeParam(&attr);
-  SpuSetReverb(0);
+  SpuSetReverb(SPU_OFF);
 #else
   SwAudioKill();
 #endif
@@ -174,11 +174,11 @@ int AudioSetReverbAttr(int mode, int16_t depth_left, int16_t depth_right, int de
 #ifdef PSX
   SpuReverbAttr attr;
 
-  attr.mask = 7;
-  attr.mode = mode | 0x100;
+  attr.mask = SPU_REV_MODE | SPU_REV_DEPTHL | SPU_REV_DEPTHR;
+  attr.mode = mode | SPU_REV_MODE_CLEAR_WA;
   attr.depth.left = depth_left;
   attr.depth.right = depth_right;
-  if (mode == 7 || mode == 8) {
+  if (mode == SPU_REV_MODE_ECHO || mode == SPU_REV_MODE_DELAY) {
     attr.delay = delay;
     attr.feedback = feedback;
   }
@@ -193,9 +193,8 @@ int AudioSetReverbAttr(int mode, int16_t depth_left, int16_t depth_right, int de
 static Volume AudioSpatialize(vec *v, int vol) {
   lid_t lid;
   vec va;
-  uint32_t mag, amp;
-  int32_t ang_xz;
-  uint16_t left, right;
+  uint32_t mag;
+  int32_t amp, ang_xz, left, right;
 
   va.x = v->x / 32; /* 3 or 15 bit frac fixed point */
   va.y = v->y / 32;
@@ -221,8 +220,8 @@ static Volume AudioSpatialize(vec *v, int vol) {
       amp = cos(ang_xz) + 0x1000; /* cos in (0-2) range */
       /* 5bffp * 12bffp = 17bffp; 17bffp >> 11 = 7bffp / 2
          i.e. left = left*(1 + (2.0-amp))/2 */
-      left = (left + left*(0x2000 - amp)) >> 11;
       right = (left + left*amp) >> 11;
+      left = (left + left*(0x2000 - amp)) >> 11;
     }
     left = limit(left, 0, vol);
     right = limit(right, 0, vol);
@@ -243,13 +242,14 @@ void AudioVoiceFree(gool_object *obj) {
   int i;
 
   if (!obj) { return; }
+  res = (generic){0};
   for (i=max_midi_voices;i<24;i++) {
     voice = &voices[i];
     if ((voice->flags & 8) && voice->obj == obj) {
       ramp_rate = 9;
-      AudioControl(voice->flags, 0x40000000, &res, voice->obj);
+      AudioControl(voice->id, 0x40000000, &res, voice->obj);
       voice->obj = 0;
-      voice->sustain_counter = 0;
+      voice->counter = 0;
     }
   }
 }
@@ -258,44 +258,41 @@ void AudioVoiceFree(gool_object *obj) {
  * allocate an audio voice
  *
  * the function tries for the first free/unused (flag bit 4 clear) voice.
- * if no free voice is found it then tries for the voice with the shortest
- * remaining lifetime (the one that will sound off soonest). if multiple
- * voices have this particular remaining amount then it tries for the
- * quietest one.
+ * if no free voice is found it tries for the lowest counter value,
+ * using volume to choose the quietest voice when values are equal.
  *
- * the following cases prevent the function from otherwise stealing from
- * voices that have not yet sounded:
- * - if the shortest remaining lifetime is longer than the default initial
- *   value then the function will return error (-1)
- * - if the shortest remaining lifetime is equal to the default initial
- *   value and the quietest voice amongst those that have that remaining
- *   lifetime is louder than 12.5% of full volume, then the function has a
- *   50/50 chance of not allocating a voice and instead returning an error
+ * stealing fails if the shortest remaining lifetime exceeds the new voice's 
+ * lifetime. if they are equal and the quietest matching voice is at least 
+ * 12.5% of full volume, there is a 50/50 chance of refusing allocation.
  */
 //----- (80030328) --------------------------------------------------------
 int AudioVoiceAlloc() {
+#ifdef PSX
+  SpuVoiceAttr attr;
+#endif
   audio_voice *voice;
-  uint8_t min_ttl; /* minimum number of iterations until a voice is freed */
+  uint8_t min_ttl; /* shortest remaining lifetime */
   uint16_t min_vol;
   uint16_t left, right;
   int i, idx_min;
 
+  idx_min = -1;
   min_ttl = 255;
   min_vol = 0x3FFF;
   for (i=max_midi_voices;i<24;i++) { /* find a free voice (has flag bit 4 clear) and return its idx */
     voice = &voices[i];
-    if (voice->sustain_counter < min_ttl)
-      min_ttl = voice->sustain_counter; /* also keep track of shortest remaining lifetime */
+    if (voice->counter < min_ttl)
+      min_ttl = voice->counter; /* also keep track of shortest remaining lifetime */
     if (!(voice->flags & 8)) /* free voice? */
       return i; /* return the index */
   }
   /* no such voice was found if this point is reached */
-  if (min_ttl > voice_params.sustain_counter) { return -1; } /* return error if min rem. lifetime too high */
-  for (i=max_midi_voices;i<24;i++) { /* if more than one voice has the shortest remaining lifetime, find the quietest one */
+  if (min_ttl > voice_params.counter) { return -1; }
+  for (i=max_midi_voices;i<24;i++) { /* find the quietest voice with the shortest remaining lifetime */
     voice = &voices[i];
-    if (voice->sustain_counter == min_ttl) {
+    if (voice->counter == min_ttl) {
 #ifdef PSX
-      attr.voice = 1 << i;
+      attr.voice = SPU_VOICECH(i);
       SpuGetVoiceAttr(&attr);
       left=abs(attr.volume.left);
       right=abs(attr.volume.right);
@@ -311,14 +308,14 @@ int AudioVoiceAlloc() {
       left=abs(volume.left);
       right=abs(volume.right);
 #endif
-      if (min(left, right) < min_vol) {
-        min_vol = min(left, right);
+      if (max(left, right) < min_vol) {
+        min_vol = max(left, right);
         idx_min = i;
       }
     }
   }
   /* master voice has shortest rem. lifetime and that voice is loud? */
-  if (min_ttl == voice_params.sustain_counter && min_vol >= 0x800) {
+  if (min_ttl == voice_params.counter && min_vol >= 0x800) {
     if (randb(100) >= 50) { return -1; } /* possibly return error */
   }
   return idx_min; /* return idx of shortest rem. lifetime voice (or the quietest of them if multiple) */
@@ -347,12 +344,12 @@ int AudioVoiceAlloc() {
  */
 //----- (800304C8) --------------------------------------------------------
 int AudioVoiceCreate(gool_object *obj, eid_t *eid, int vol) {
+  Volume volume;
 #ifdef PSX
   SpuVoiceAttr attr;
-  SndVolume volume;
-  uint32_t tag, addr;
+  entry *tag;
+  uint32_t addr;
 #else
-  Volume volume;
   entry *adio;
   size_t size;
 #endif
@@ -364,12 +361,12 @@ int AudioVoiceCreate(gool_object *obj, eid_t *eid, int vol) {
   if (idx <= 0) { return -1; } /* return error on failure to allocate */
   voice = &voices[idx]; /* get the allocated voice */
 #ifdef PSX
-  if (eid & 1) /* eid pointer is actually an address? */
+  if ((uint32_t)eid & 1) /* eid pointer is actually an address? */
     addr = (uint32_t)eid & 0xFFFFFFFE;
   else {
     tag = NSLookup(eid);
     if (ISERRORCODE(tag)) { return -1; } /* return error on failed lookup */
-    addr = tag >> 2;
+    addr = ((uint32_t)tag << 1) >> 3;
   }
 #else
   adio = NSLookup(eid);
@@ -387,12 +384,12 @@ int AudioVoiceCreate(gool_object *obj, eid_t *eid, int vol) {
     GoolTransform2(&obj->trans, &voice->r_trans, 1);
   }
   /* reset voice_params to the defaults in case they were changed by AudioControl */
-  voice_params.delay_counter = 1;
-  voice_params.sustain_counter = 128;
+  voice_params.trig_counter = 1;
+  voice_params.counter = 128;
   voice_params.amplitude = 0x3FFF;
   voice_params.pitch = 0x1000;
   voice_params.obj = 0;
-  voice_params.case7val = 0;
+  voice_params.delay_counter = 0;
   voice_params.r_trans.x = 0;
   voice_params.r_trans.y = 0;
   voice_params.r_trans.z = 0;
@@ -407,12 +404,15 @@ int AudioVoiceCreate(gool_object *obj, eid_t *eid, int vol) {
     volume = AudioSpatialize(&voice->r_trans, voice->amplitude);
 #ifdef PSX
   /* set default voice attribs and voice address */
-  attr.mask = 0xFF93;
-  attr.voice = 1 << idx;
+  attr.mask = SPU_VOICE_VOLL | SPU_VOICE_VOLR | SPU_VOICE_PITCH | SPU_VOICE_WDSA |
+              SPU_VOICE_ADSR_AMODE | SPU_VOICE_ADSR_SMODE | SPU_VOICE_ADSR_RMODE |
+              SPU_VOICE_ADSR_AR | SPU_VOICE_ADSR_DR | SPU_VOICE_ADSR_SR |
+              SPU_VOICE_ADSR_RR | SPU_VOICE_ADSR_SL;
+  attr.voice = SPU_VOICECH(idx);
   attr.volume = volume;
-  attr.a_mode = 1;
-  attr.s_mode = 1;
-  attr.r_mode = 1;
+  attr.a_mode = SPU_VOICE_LINEARIncN;
+  attr.s_mode = SPU_VOICE_LINEARIncN;
+  attr.r_mode = SPU_VOICE_LINEARDecN;
   attr.addr = addr;
   attr.ar = 0;
   attr.sr = 0;
@@ -424,10 +424,10 @@ int AudioVoiceCreate(gool_object *obj, eid_t *eid, int vol) {
   if (!(voice->flags & 0x10)) /* non-delayed voice? */
     SpuSetKey(SPU_ON, attr.voice); /* turn key on immediately */
 #else
-  if (!(voice->flags & 0x10)) /* non-delayed voice? */
-    SwNoteOn(idx); /* turn key on immediately */
   SwVoiceSetVolume(idx, volume.left, volume.right);
   SwVoiceSetPitch(idx, voice->pitch);
+  if (!(voice->flags & 0x10)) /* non-delayed voice? */
+    SwNoteOn(idx); /* turn key on immediately */
 #endif
   voice->id = ++voice_id_ctr; /* allocate next id for the voice */
   voice->flags |= 8; /* set 'used' flag */
@@ -451,15 +451,15 @@ int AudioVoiceCreate(gool_object *obj, eid_t *eid, int vol) {
  * | 1  | set pitch                  | pitch            | signed int   |
  * | 2  | set location [emittance pt]| location         | vector       |
  * | 3  | set location (pre-rotated) | rotated location | vector       |
- * | 4  | set delay amount           | delay amount     | signed byte  |
+ * | 4  | set trigger count          | num times to trig| signed byte  |
  * | 5  | set object                 | object           | object       |
  * | 6  | set glide/ramp rate        | glide/ramp rate  | signed int   |
- * | 7  | trigger key on             | case7val?        | unsigned int |
+ * | 7  | set key on delay           | key delay        | unsigned int |
  * | 8  | enable spatialization      | n/a              | n/a          |
  * | 9  | disable spatialization     | n/a              | n/a          |
  * | 10 |                            | flag << 8        | unsigned int |
  * | 11 | enable/disable reverb      | flag << 8        | unsigned int |
- * | 12 | set sustain amount         | sustain amount   | signed byte  |
+ * | 12 | set counter                | lifetime         | signed byte  |
  *
  * the upper byte of op can include the following control flags:
  *
@@ -483,15 +483,11 @@ void AudioControl(int id, int op, generic *arg, gool_object *obj) {
 #endif
   Volume volume;
   audio_voice *voice; // $s3
-#ifdef PSX
-   audio_voice_params *params;
-#endif
   vec v; // [sp+90h] [-28h] BYREF
   int i;
 
   for (i=max_midi_voices;i<24;i++) {
-    if (id && ((id == -1 && voices[i].obj != obj) /* id is -1 and voice i does not have the specified obj? */
-      || voices[i].id != id)) /* ...or id is nonzero and voice i does not have this id? */
+    if (id && (id == -1 ? voices[i].obj != obj : voices[i].id != id))
       continue; /* skip the voice */
     voice = (audio_voice*)((uint8_t*)&voice_params-sizeof(uint32_t)); /* cur voice */
     if (id)
@@ -516,7 +512,7 @@ void AudioControl(int id, int op, generic *arg, gool_object *obj) {
         if (id) { /* single voice control mode? */
           volume = AudioSpatialize(&voice->r_trans, voice->amplitude);
 #ifdef PSX
-          attr.mask |= 3;
+          attr.mask |= SPU_VOICE_VOLL | SPU_VOICE_VOLR;
           attr.volume = volume; /* set in the voice attr as well */
 #else
           SwVoiceSetVolume(i, volume.left, volume.right);
@@ -535,7 +531,7 @@ void AudioControl(int id, int op, generic *arg, gool_object *obj) {
         voice->pitch = arg->s32; /* set pitch directly */
         if (id) { /* single voice control mode? */
 #ifdef PSX
-          attr.mask = 0x10;
+          attr.mask = SPU_VOICE_PITCH;
           attr.pitch = voice->pitch; /* set in the voice attr as well */
 #else
           SwVoiceSetPitch(i, voice->pitch);
@@ -554,15 +550,15 @@ void AudioControl(int id, int op, generic *arg, gool_object *obj) {
         voice->r_trans = arg->v;
         volume = AudioSpatialize(&voice->r_trans, voice->amplitude);
 #ifdef PSX
-        attr.mask = 3;
+        attr.mask = SPU_VOICE_VOLL | SPU_VOICE_VOLR;
         attr.volume = volume;
 #else
         SwVoiceSetVolume(i, volume.left, volume.right);
 #endif
       }
       break;
-    case 4: /* set delay amount */
-      voice->delay_counter = arg->s8;
+    case 4: /* set trigger count */
+      voice->trig_counter = arg->s8;
       break;
     case 5: /* set voice object */
       voice->obj = arg->o;
@@ -571,7 +567,7 @@ void AudioControl(int id, int op, generic *arg, gool_object *obj) {
       ramp_rate = arg->s32 ? arg->s32 : 1;
       break;
     case 7: /* delay voice */
-      voice->case7val = arg->u32;
+      voice->delay_counter = arg->u32;
       voice->flags |= 0x10;
       break;
     case 8: /* set as an object voice */
@@ -586,15 +582,15 @@ void AudioControl(int id, int op, generic *arg, gool_object *obj) {
     case 11: /* enable reverb */
       voice->flags = (voice->flags & 0xFFFFFBFF) | ((arg->u32<<2)&0x400);
       break;
-    case 12: /* set sustain amount */
-      voice->sustain_counter = arg->s8;
+    case 12: /* set counter/lifetime */
+      voice->counter = arg->s8;
       break;
     default:
       break;
     }
 #ifdef PSX
     if (attr.mask) { /* changes to voice? */
-      attr.voice = 1 << cur_voice_idx;
+      attr.voice = SPU_VOICECH(i);
       SpuSetVoiceAttr(&attr); /* apply changes */
     }
 #endif
@@ -605,15 +601,17 @@ void AudioControl(int id, int op, generic *arg, gool_object *obj) {
 /**
  * update all voices
  *
- * this includes decrementing all counters, incl. sustain counters,
- * delay counters, ramp counters, and glide counters, keeping
- * voices on while they sustain (sustain counter > 0), incrementing/
- * decrementing amplitude and/or pitch while they ramp/glide, delaying
- * the key on event while they delay, and clearing corresponding flags
- * when target counter values are reached. in particular, a voice key
- * is turned off and the voice is freed when the sustain/'remaining
- * lifetime' reaches zero, or when it is forced off
- *
+ * this includes decrementing all counters, including:
+ * - main counters; a voice is kept on while it remains alive (main counter > 0)
+ * - delay counters; voice key on does not occur until delay_counter == 0
+ * - trigger counters; a voice can retrigger a note on while trig_counter > 0
+ * - ramp counters; voice amplitude is incremented/decremented while ramping
+ * - glide counters; voice pitch is incremented/decremented while gliding
+ * 
+ * corresponding state flags are cleared when target counter values are reached. 
+ * in particular, a voice key is turned off and the voice is freed 
+ * when the main counter/lifetime reaches zero, or when it is forced off.
+ * 
  * all updated values are updated as attributes in the corresponding
  * lower level VoiceAttr object for a particular voice.
  */
@@ -628,6 +626,9 @@ void AudioUpdate() {
   uint16_t vol;
   int i, flag;
 
+#ifdef CFLAGS_EXTENSIONS
+  if (!ns.inited) return;
+#endif
   flag = 0;
   /* reset volumes if title */
   if (ns.ldat->lid == LID_TITLE) {
@@ -661,7 +662,7 @@ void AudioUpdate() {
 #define KEYS_STATUS_ON SPU_ON_ENV_OFF
   SpuGetAllKeysStatus(keys_status);
 #else
-#define KEYS_STATUS_ON 1
+#define KEYS_STATUS_ON SW_KEY_ON_ENV_OFF
   SwGetAllKeysStatus((uint8_t*)keys_status);
 #endif
   flag=0;
@@ -669,42 +670,46 @@ void AudioUpdate() {
     voice = &voices[i];
     if (!(voice->flags & 8)) { continue; } /* skip inactive/free voices */
     if (voice->flags & 0x10) { /* delayed voice? */
-      if (--voice->delay_counter == 0) { /* decrement delay; has countdown finished? */
-        voice->flags &= ~0x10; /* clear key triggered status */
 #ifdef PSX
-        SpuSetKey(SPU_ON, 1<<i); /* set key on */
+      if (--voice->delay_counter != 0)
+#ifdef PSX
+        goto check_forced_off;
+#else
+        continue;
+#endif
+      voice->flags &= ~0x10;
+      SpuSetKey(SPU_ON, SPU_KEYCH(i));
+#else
+      if (--voice->delay_counter != 0)
+        continue;
+      voice->flags &= ~0x10;
+      SwNoteOn(i);
+#endif
+    }
+    if (keys_status[i] == KEYS_STATUS_ON) {
+      if (--voice->trig_counter != 0) {
+#ifdef PSX
+        SpuSetKey(SPU_ON, SPU_KEYCH(i)); /* keep key on */
 #else
         SwNoteOn(i);
 #endif
       }
-    }
-    if (keys_status[i] == KEYS_STATUS_ON) {
-      if (--voice->sustain_counter != 0) {/* decrement sustain; still sustaining? */
-#ifdef PSX
-        SpuSetKey(SPU_ON, 1<<i); /* keep key on */
-#endif
-      }
       else {
 #ifdef PSX
-        SpuSetKey(SPU_OFF, 1<<i); /* else turn key off */
+        SpuSetKey(SPU_OFF, SPU_KEYCH(i)); /* else turn key off */
 #else
         SwNoteOff(i);
 #endif
         voice->flags &= ~8; /* and free up the voice */
         /*
         if (voice->flags & 1 || (!flag && voice->flags & 2)) {
-          SpuSetKey(SPU_OFF, 1<<i);
+          SpuSetKey(SPU_OFF, SPU_KEYCH(i));
           voice->flags &= ~8;
         }
         */
         continue;
       }
     }
-#ifndef PSX
-    else {
-      voice->flags &= ~8;
-    }
-#endif
 #ifdef PSX
     attr.mask = 0;
 #endif
@@ -722,7 +727,7 @@ void AudioUpdate() {
       else
         volume = AudioSpatialize(&voice->r_trans, voice->amplitude); /* else spatialize */
 #ifdef PSX
-      attr.mask |= 3; /* set mask for applying changes to volume */
+      attr.mask |= SPU_VOICE_VOLL | SPU_VOICE_VOLR; /* set mask for applying changes to volume */
       attr.volume = volume;
 #else
       SwVoiceSetVolume(i, volume.left, volume.right);
@@ -735,7 +740,7 @@ void AudioUpdate() {
       else
         voice->flags &= ~0x80; /* else clear currenly gliding flag */
 #ifdef PSX
-      attr.mask |= 0x10; /* set mask for applying changes to pitch */
+      attr.mask |= SPU_VOICE_PITCH; /* set mask for applying changes to pitch */
       attr.pitch = voice->pitch; /* set new pitch */
 #else
       SwVoiceSetPitch(i, voice->pitch);
@@ -746,7 +751,7 @@ void AudioUpdate() {
       GoolTransform2(&voice->trans, &voice->r_trans, 1); /* trans, rotate, and scale */
       volume = AudioSpatialize(&voice->r_trans, voice->amplitude); /* spatialize w.r.t. object */
 #ifdef PSX
-      attr.mask |= 3; /* set mask for applying changes to volume */
+      attr.mask |= SPU_VOICE_VOLL | SPU_VOICE_VOLR; /* set mask for applying changes to volume */
       attr.volume = volume;
 #else
       SwVoiceSetVolume(i, volume.left, volume.right);
@@ -754,13 +759,16 @@ void AudioUpdate() {
     }
 #ifdef PSX
     if (attr.mask) { /* changes to voice? */
-      attr.voice = 1 << i;
+      attr.voice = SPU_VOICECH(i);
       SpuSetVoiceAttr(&attr); /* apply changes */
     }
 #endif
+#ifdef PSX
+check_forced_off:
+#endif
     if ((voice->flags & 1) || (!flag && (voice->flags & 2))) { /* forced off? */
 #ifdef PSX
-      SpuSetKey(SPU_OFF, 1<<i); /* turn key off */
+      SpuSetKey(SPU_OFF, SPU_KEYCH(i)); /* turn key off */
 #else
       SwNoteOff(i);
 #endif

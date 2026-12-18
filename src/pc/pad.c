@@ -41,5 +41,5 @@ uint32_t SwPadRead(int idx) {
       held |= bits;
     }
   }
-  return (held << 16);
+  return held;
 }

@@ -7,8 +7,10 @@
 
 #ifdef PSX
 #include <LIBGTE.H>
-#define sin rsin
-#define cos rcos
+extern int32_t RSin(int32_t angle);
+extern int32_t RCos(int32_t angle);
+#define sin RSin
+#define cos RCos
 #define atan2 ratan2
 #define sqrt SquareRoot0
 #else

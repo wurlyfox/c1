@@ -1,10 +1,16 @@
 #include "level.h"
+#include "solid.h"
 #include "globals.h"
 #include "slst.h"
 #include "misc.h"
 #include "pbak.h"
 #include "midi.h"
 #include "formats/mdat.h"
+
+#ifdef PSX
+#include "psx/card.h"
+#include <LIBGTE.H>
+#endif
 
 #ifdef CFLAGS_EXTENSIONS
 #include "ext/ext.h"
@@ -51,9 +57,9 @@ extern int object_bound_count;
 extern uint32_t screen_proj;
 
 #ifdef PSX
+#include "psx/r3000a.h"
 extern int ticks_elapsed;
 #else
-#include "solid.h"
 #include "pc/time.h"
 #include "pc/gfx/soft.h"
 extern sw_transform_struct params;
@@ -430,7 +436,7 @@ void LevelResetGlobals(int flag) {
   life_count = init_life_count;
   memset(level_spawns, 0, sizeof(level_spawns));
 #ifdef PSX
-  sub_8003D1B4();
+  CardInvalidateFilename();
 #endif
 }
 
@@ -1428,9 +1434,9 @@ int ZoneQueryOctrees(vec *v, gool_object *obj, zone_query *query) {
       count = query->result_count;
       results_tail = (zone_query_results*)&query->results[count];
 #ifdef PSX
-      query->result_count = RZoneQueryOctree(z_rect, &query->nodes_bound, results_tail);
+      query->result_count = RZoneQueryOctree(z_rect, &query->nodes_bound, results_tail, count);
 #else
-      query->result_count += ZoneQueryOctree(z_rect, &query->nodes_bound, results_tail);
+      query->result_count += ZoneQueryOctree(z_rect, &query->nodes_bound, results_tail, 8192);
 #endif
     }
   }

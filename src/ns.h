@@ -11,7 +11,7 @@ typedef uint32_t eid_t;
 
 /* entry */
 #define MAGIC_ENTRY     0x100FFFF
-#define ENTRY_ITEMS_MAX 128
+#define ENTRY_ITEMS_MAX 256
 
 typedef struct _entry {
   uint32_t magic;
@@ -30,7 +30,7 @@ typedef uint32_t pgid_t;
 /* page */
 #define MAGIC_PAGE        0x1234
 #define MAGIC_COMPRESSED  0x1235
-#define MAGIC_DECOMPESSED 0x8765
+#define MAGIC_DECOMPRESSED 0x8765
 
 #define PAGE_SIZE         0x10000
 #define PAGE_ENTRIES_MAX  256
@@ -81,6 +81,9 @@ typedef struct _tpage {
 /* lid */
 typedef uint32_t lid_t;
 
+#define NS_VARIANT_RETAIL 0
+#define NS_VARIANT_APR08  1
+
 /* ldat */
 #define MAGIC_LDAT     1
 #define NSD_EXEC_COUNT 64
@@ -93,6 +96,7 @@ typedef struct {
   uint32_t unk_10;
   eid_t exec_map[NSD_EXEC_COUNT];
   uint32_t fov;
+  uint8_t reserved[0xF8];
   uint8_t image_data[0xF5F8];
 } nsd_ldat;
 
@@ -135,10 +139,10 @@ typedef struct _nsd {
   nsd_pte page_table[];
 } nsd;
 
-#define nsd_ldat(_nsd) \
-  (nsd_ldat*)((uint8_t*)_nsd \
-    + sizeof(nsd) \
-    + sizeof(nsd_pte)*_nsd->page_table_size)
+#define nsd_ldat(nsd) \
+  (nsd_ldat*)((uint8_t*)nsd \
+    + sizeof(struct _nsd) \
+    + sizeof(nsd_pte)*nsd->page_table_size)
 
 /* page struct */
 typedef struct _page_struct {
@@ -149,7 +153,10 @@ typedef struct _page_struct {
   short ref_count;
   uint16_t savings;
   short compressed;
-  uint32_t info;
+  union {
+    uint32_t info;
+    page *next;
+  };
   pgid_t pgid;
   eid_t eid;
   union {
@@ -158,7 +165,7 @@ typedef struct _page_struct {
   };
   nsd_pte *pte;
   struct _page_struct *tail;
-  uint32_t timestamp;
+  ticks_t timestamp;
 } page_struct;
 
 /* ns struct */
@@ -246,13 +253,14 @@ typedef struct {
   int (*init)(void);
   int (*init2)(void);
   int (*on_load)(entry*);
-  int (*unused)(void);
+  int (*on_free)(entry*);
   int (*kill)(void);
 } ns_subsystem;
 
 extern char *NSEIDToString(eid_t eid);
 extern char *NSEIDValToString(eid_t eid);
 extern eid_t NSStringToEID(char *str);
+extern int NSEIDType(nsd_pte *pte);
 extern char NSAlphaNumChar(int idx);
 extern int NSAlphaNumIndex(char c);
 extern char *NSGetFilename(int type, uint32_t lid);
@@ -267,9 +275,9 @@ extern int NSCountEntries(ns_struct *nss, int type);
    so the per-frame handler is needed
    as well as allocate, free, and delete functions */
 extern void NSUpdate(pgid_t pgid);
-extern void NSUpdate2(pgid_t pgid);
+extern void NSUpdate2(void);
 extern int NSCdSeek(int idx);
-extern int NSPageUpdate(page_struct *ps, pgid_t pgid);
+extern void NSPageUpdate(page_struct *ps, pgid_t pgid);
 extern int NSPageAllocate(int* count, int flag);
 extern int NSPageFree(page_struct* ps);
 extern int NSAudioPageAllocate(int type, int idx);
@@ -287,13 +295,15 @@ extern int NSClose(void *ref, int count);
 extern int NSCountAvailablePages();
 extern int NSCountAvailablePages2(void *list, int len);
 extern nsd_pte *NSProbe(eid_t eid);
-// extern nsd_pte *NSProbeSafe(eid_t eid); /* proto only */
-// extern entry *NSResolve(nsd_pte *pte); /* proto only */
+extern nsd_pte *NSProbeSafe(eid_t eid);
 extern entry *NSLookup(void *ref);
 extern void NSInit(ns_struct *nss, uint32_t lid);
 extern int NSKill(ns_struct *nss);
 extern void NSKillPage(ns_struct *nss, int idx);
 #ifndef PSX
 extern uint8_t *NSFileReadRange(char *filename, int start, int end, size_t *size);
+#endif
+#ifdef CFLAGS_EXTENSIONS
+extern int NSResetTexturePages(void);
 #endif
 #endif /* _NS_H_ */

@@ -24,32 +24,38 @@
 #include "pc/gfx/soft.h" // for ext only
 #endif
 
+#ifdef CFLAGS_EXTENSIONS
+#define TPAG_INIT NSResetTexturePages
+#else
+#define TPAG_INIT 0
+#endif
+
 /* .data */
 const ns_subsystem subsys[21] = {
 #ifdef PSX
-  { .name = "NONE", .init =      GpuSetupPrims, .init2 =                  0, .on_load =          0, .unsued = 0, .kill =            GpuKill },
+  { .name = "NONE", .init =      GpuSetupPrims, .init2 =                  0, .on_load =          0, .on_free = 0, .kill =            GpuKill },
 #else
-  { .name = "NONE", .init =       GLSetupPrims, .init2 =                  0, .on_load =          0, .unused = 0, .kill =             GLKill },
+  { .name = "NONE", .init =       GLSetupPrims, .init2 =                  0, .on_load =          0, .on_free = 0, .kill =             GLKill },
 #endif
-  { .name = "SVTX", .init =                  0, .init2 =                  0, .on_load =          0, .unused = 0, .kill =                  0 },
-  { .name = "TGEO", .init =                  0, .init2 =                  0, .on_load = TgeoOnLoad, .unused = 0, .kill =                  0 },
-  { .name = "WGEO", .init =                  0, .init2 =                  0, .on_load =          0, .unused = 0, .kill =                  0 },
-  { .name = "SLST", .init =           SlstInit, .init2 =                  0, .on_load =          0, .unused = 0, .kill =           SlstKill },
-  { .name = "TPAG", .init =                  0, .init2 =                  0, .on_load =          0, .unused = 0, .kill =                  0 },
-  { .name = "LDAT", .init =                  0, .init2 =           LdatInit, .on_load =          0, .unused = 0, .kill =                  0 },
-  { .name = "ZDAT", .init =                  0, .init2 =                  0, .on_load = ZdatOnLoad, .unused = 0, .kill =                  0 },
-  { .name = "CPAT", .init =                  0, .init2 =                  0, .on_load =          0, .unused = 0, .kill =                  0 },
-  { .name = "BINF", .init =           BinfInit, .init2 =                  0, .on_load =          0, .unused = 0, .kill =           BinfKill },
-  { .name = "OPAT", .init = GoolInitAllocTable, .init2 =        GoolInitLid, .on_load =          0, .unused = 0, .kill = GoolKillAllocTable },
-  { .name = "GOOL", .init =                  0, .init2 =                  0, .on_load =          0, .unused = 0, .kill =                  0 },
-  { .name = "ADIO", .init =          AudioInit, .init2 =                  0, .on_load =          0, .unused = 0, .kill =          AudioKill },
-  { .name = "MIDI", .init =           MidiInit, .init2 =                  0, .on_load =          0, .unused = 0, .kill =           MidiKill },
-  { .name = "INST", .init =                  0, .init2 =                  0, .on_load =          0, .unused = 0, .kill =                  0 },
-  { .name = "IMAG", .init =                  0, .init2 =                  0, .on_load =          0, .unused = 0, .kill =                  0 },
-  { .name = "LINK", .init =                  0, .init2 =                  0, .on_load =          0, .unused = 0, .kill =                  0 },
-  { .name = "MDAT", .init =          TitleInit, .init2 = TitleLoadNextState, .on_load = MdatOnLoad, .unused = 0, .kill =          TitleKill },
-  { .name = "IPAL", .init =                  0, .init2 =                  0, .on_load =          0, .unused = 0, .kill =                  0 },
-  { .name = "PBAK", .init =           PbakInit, .init2 =                  0, .on_load =          0, .unused = 0, .kill =           PbakKill }
+  { .name = "SVTX", .init =                  0, .init2 =                  0, .on_load =          0, .on_free = 0, .kill =                  0 },
+  { .name = "TGEO", .init =                  0, .init2 =                  0, .on_load = TgeoOnLoad, .on_free = 0, .kill =                  0 },
+  { .name = "WGEO", .init =                  0, .init2 =                  0, .on_load =          0, .on_free = 0, .kill =                  0 },
+  { .name = "SLST", .init =           SlstInit, .init2 =                  0, .on_load =          0, .on_free = 0, .kill =           SlstKill },
+  { .name = "TPAG", .init =          TPAG_INIT, .init2 =                  0, .on_load =          0, .on_free = 0, .kill =                  0 },
+  { .name = "LDAT", .init =                  0, .init2 =           LdatInit, .on_load =          0, .on_free = 0, .kill =                  0 },
+  { .name = "ZDAT", .init =                  0, .init2 =                  0, .on_load = ZdatOnLoad, .on_free = 0, .kill =                  0 },
+  { .name = "CPAT", .init =                  0, .init2 =                  0, .on_load =          0, .on_free = 0, .kill =                  0 },
+  { .name = "BINF", .init =           BinfInit, .init2 =                  0, .on_load =          0, .on_free = 0, .kill =           BinfKill },
+  { .name = "OPAT", .init = GoolInitAllocTable, .init2 =        GoolInitLid, .on_load =          0, .on_free = 0, .kill = GoolKillAllocTable },
+  { .name = "GOOL", .init =                  0, .init2 =                  0, .on_load =          0, .on_free = 0, .kill =                  0 },
+  { .name = "ADIO", .init =          AudioInit, .init2 =                  0, .on_load =          0, .on_free = 0, .kill =          AudioKill },
+  { .name = "MIDI", .init =           MidiInit, .init2 =                  0, .on_load =          0, .on_free = 0, .kill =           MidiKill },
+  { .name = "INST", .init =                  0, .init2 =                  0, .on_load =          0, .on_free = 0, .kill =                  0 },
+  { .name = "IMAG", .init =                  0, .init2 =                  0, .on_load =          0, .on_free = 0, .kill =                  0 },
+  { .name = "LINK", .init =                  0, .init2 =                  0, .on_load =          0, .on_free = 0, .kill =                  0 },
+  { .name = "MDAT", .init =          TitleInit, .init2 = TitleLoadNextState, .on_load = MdatOnLoad, .on_free = 0, .kill =          TitleKill },
+  { .name = "IPAL", .init =                  0, .init2 =                  0, .on_load =          0, .on_free = 0, .kill =                  0 },
+  { .name = "PBAK", .init =           PbakInit, .init2 =                  0, .on_load =          0, .on_free = 0, .kill =           PbakKill }
 };
 /* .sdata */
 int wgeom_disabled = 0;         /* 800563FC; gp[0x0]  */
@@ -70,9 +76,13 @@ extern eid_t crash_eid;
 extern gool_handle handles[8];
 extern int bonus_return;
 extern level_state savestate;
+#ifdef CFLAGS_PROTO_APR08
+extern int ns_next_variant;
+#endif
 
 #ifdef CFLAGS_EXTENSIONS
 #include "ext/ext.h"
+#include "ext/gui.h"
 
 extern zone_path *cur_path;
 extern uint32_t cur_progress;
@@ -86,13 +96,23 @@ void ExtInit() {
   ext_config.enable_hwpersp = 0;
   ext_config.use_title_font = 1;
 }
+
+void CoreWait() {
+  while (!ns.inited) {
+    if (done) break;
+    GLClear();
+    GLUpdate();
+    if (next_lid != (lid_t)-1)
+      NSInit(&ns, next_lid);
+  }
+}
 #endif
 
 #ifdef PSX
 extern gfx_context_db context;
 extern int ticks_elapsed;
 #define draw_stamp context.c2_p->draw_stamp
-#define ot context.c2_p->ot
+#define ot context.cur->ot
 #else
 extern gl_context context;
 #define draw_stamp context.draw_stamp
@@ -110,7 +130,7 @@ int main() {
 #endif
   init();
   CoreLoop(LID_BOOTLEVEL);
-  _kill();
+  kill();
   return 0;
 }
 
@@ -159,6 +179,10 @@ void CoreLoop(lid_t lid) {
 #endif
   LevelInitGlobals();
   NSInit(&ns, lid);
+#ifdef CFLAGS_EXTENSIONS
+  if (!ns.inited) { CoreWait(); }
+  if (done) { return; }
+#endif
   CoreObjectsCreate();
   do {
     lid = ns.ldat->lid;
@@ -219,6 +243,10 @@ void CoreLoop(lid_t lid) {
       ns.draw_skip_counter = 2;
       NSKill(&ns);
       paused = 0;
+#ifdef CFLAGS_PROTO_APR08
+      if (game_state == GAME_STATE_GAMEOVER)
+        ns_next_variant = NS_VARIANT_RETAIL;
+#endif
       if (lid == LID_TITLE) {
         respawn_count = 0;
         death_count = 0;
@@ -228,6 +256,10 @@ void CoreLoop(lid_t lid) {
         checkpoint_id = -1;
       }
       NSInit(&ns, lid);
+#ifdef CFLAGS_EXTENSIONS
+      if (!ns.inited) { CoreWait(); }
+      if (done) { return; }
+#endif
       CoreObjectsCreate();
       if (bonus_return2) {
         next_lid = -2;
