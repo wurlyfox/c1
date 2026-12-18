@@ -1,7 +1,7 @@
 #ifndef _PROTO_APR08_WGEO_H_
 #define _PROTO_APR08_WGEO_H_
 
-#include "formats/wgeo.h"
+#include "../../../formats/wgeo.h"
 
 typedef struct {
 BITFIELDS_08(

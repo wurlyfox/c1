@@ -1,0 +1,1 @@
+Import a retail Crash Bandicoot disc image using the in-game asset importer, or manually copy the asset files (.NSD/.NSF) from the disc's S0-S3 directories into this directory and rename them from uppercase S00000%%.NS[F,D] to lowercase s00000%%.ns[f,d].

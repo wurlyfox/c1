@@ -1,7 +1,7 @@
 #ifndef _PROTO_APR08_ZDAT_H_
 #define _PROTO_APR08_ZDAT_H_
 
-#include "formats/zdat.h"
+#include "../../../formats/zdat.h"
 
 typedef struct {
   uint32_t world_count;

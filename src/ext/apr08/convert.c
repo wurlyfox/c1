@@ -1,10 +1,11 @@
 #include "convert.h"
 #include "ns.h"
 #include "formats/gool.h"
-#include "formats/wgeo.h"
-#include "formats/zdat.h"
+#include "../../formats/wgeo.h"
+#include "../../formats/zdat.h"
 #include "formats/midi.h"
 
+#include "ext/apr08/formats/wgeo.h"
 #include "ext/apr08/formats/zdat.h"
 #include "ext/ns.h"
 
