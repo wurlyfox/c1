@@ -375,7 +375,7 @@ void list_sort(list_t *list, int (*cmp)(void*,void*)) {
   list_for_each_node_safe(list, n, next) { 
     n->next = 0;
     r = (n == pivot) ? 0 : cmp(n->data, pivot->data);
-    i = r + 1;
+    i = (r > 0) - (r < 0) + 1;
     if (p[i].tail) { 
       p[i].tail->next = n;
       n->prev = p[i].tail;
