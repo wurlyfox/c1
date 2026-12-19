@@ -1,13 +1,21 @@
 # compile output
 *.o
 c1
+c1.elf
+c1.ps-exe
+c1.iso
 *.dll
 *.exe
 *.pdb
 build/
 
+# psx toolchain
+/psx/*
+!/psx/setup-toolchain.sh
+
 # user files
 streams/*
+!streams/README.md
 imgui.ini
 !README.MD
 

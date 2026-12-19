@@ -60,7 +60,11 @@ typedef struct {
 
 typedef struct _zone_query {
   union {
-    zone_query_result results[0x200];
+#ifdef CFLAGS_PROTO_APR08
+    zone_query_result results[8192];
+#else
+    zone_query_result results[512];
+#endif
     zone_query_result_rect result_rect;
   };
   int once;

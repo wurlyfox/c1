@@ -4,6 +4,11 @@
 #include "common.h"
 #include "ns.h"
 
+#ifdef PSX
+#include <LIBGTE.H>
+#include <LIBGPU.H>
+#endif
+
 typedef struct { /* u,v coordinate indices for a 16x16 color mode 1 texture */
   uint32_t u_idx;
   uint32_t v_idx;

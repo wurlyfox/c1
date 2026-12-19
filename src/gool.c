@@ -7,8 +7,9 @@
 #include "audio.h"
 #include "midi.h"
 #ifdef PSX
-#include <LIBGTE.h>
+#include <LIBGTE.H>
 #include "psx/card.h"
+extern int CardControl(int op, int part_idx);
 #else
 #include "pc/gfx/soft.h"
 int CardControl(int op, int part_idx) { return 1; }
@@ -110,7 +111,6 @@ const gool_accel_state accel_states[7] = { /* 80052C24 */
 /* .sdata */
 #ifdef PSX
 #include "psx/r3000a.h"
-extern scratch scratch;
 gool_const_buf in_consts  =
   { .buf = scratch.consts, .idx = 0 }; /* 80056480; gp[0x21] */
 gool_const_buf out_consts =
@@ -143,7 +143,6 @@ gool_globals globals;              /* 8006188C */
 extern gfx_context_db context;
 #else
 #include "pc/gfx/gl.h"
-#include "pc/gfx/soft.h"
 extern gl_context context;
 extern sw_transform_struct params;
 #ifdef CFLAGS_EXTENSIONS
@@ -170,8 +169,12 @@ extern mat16 ms_rot, ms_cam_rot;
 extern int32_t cam_rot_xz;
 extern quad28_t uv_map[600];
 
+#ifdef CFLAGS_PROTO_APR08
+extern int apr08_active;
+#endif
+
 #ifdef PSX
-#define ticks_per_frame context->c1_p.ticks_per_frame
+#define ticks_per_frame context.c1_p->ticks_per_frame
 #else
 #define ticks_per_frame context.ticks_per_frame
 #endif
@@ -616,6 +619,12 @@ static inline gool_object *GoolObjectAlloc(int flag) {
   }
 }
 
+#ifdef CFLAGS_PROTO_APR08
+#define APR08_ONLY(x) x
+#else
+#define APR08_ONLY(x)
+#endif
+
 //----- (8001BCC8) --------------------------------------------------------
 gool_object *GoolObjectSpawn(entry *zone, int entity_idx) {
   gool_object *obj, *near_box; /* near_box = $s3 */
@@ -639,9 +648,9 @@ gool_object *GoolObjectSpawn(entry *zone, int entity_idx) {
   else
     entity = (zone_entity*)zone->items[entity_idx];
   is_main = entity->group == 3 && (entity->type == 0
-             || (entity->id > 0 && entity->id < 5)
+             || (entity->id > 0 && entity->id < 5 APR08_ONLY(&& !apr08_active))
              || (entity->type == 0x2C && entity->subtype == 0)
-             || entity->type == 0x30);
+             || (entity->type == 0x30 APR08_ONLY(&& (!apr08_active || entity->subtype == 0))));
   // if (!is_main) { return ERROR; }
   if (is_main && main_obj) /* trying to spawn the main obj (crash, etc.) but already spawned? */
     return (gool_object*)ERROR; /* return error */
@@ -1365,8 +1374,9 @@ void GoolObjectTransform(gool_object *obj) {
   texinfo2 *info2;
 #ifdef PSX
   tpageinfo pginfo;
-#endif
+#else
   eid_t tpag;
+#endif
   gool_frag *frags;
   bound2 bound;
   mat16 *m_rot;
@@ -1375,10 +1385,6 @@ void GoolObjectTransform(gool_object *obj) {
   int res,far,shrink,x,offs;
 #ifdef CFLAGS_EXTENSIONS
   int next_idx;
-#endif
-#ifdef PSX
-   int size,*src,*dst,flag2;
-   char *eid_str;
 #endif
   void *ot, **prims_tail;
 
@@ -1424,6 +1430,9 @@ void GoolObjectTransform(gool_object *obj) {
     }
     break;
   case GOOL_ANIM_TYPE_SPRITE:
+#ifdef CFLAGS_PROTO_APR08
+    if (frame_idx >= anim->length) return;
+#endif
     /* 200 * 2^(x/27279) */
     x = obj->scale.x;
     shrink = abs(x) / 27279;
@@ -1468,7 +1477,7 @@ void GoolObjectTransform(gool_object *obj) {
       200 << shrink,
       obj->size + 0x800-(screen_proj/2),
       prims_tail,
-      (rect28*)uv_map);
+      uv_map);
 #else
     tpag = anim->s.tpage;
     prims_tail = GLGetPrimsTail();
@@ -1586,7 +1595,7 @@ static int GoolTextStringTransform(
   eid_t tpag,
 #endif
   int size,
-  void **prims_tail) {
+  void *prims_tail) {
   gool_glyph *glyph;
   bound2 bound, bound2;
   vec scale;
@@ -1689,21 +1698,22 @@ void GoolTextObjectTransform(gool_object *obj, gool_text *text, int terms_skip, 
   gool_font *font;
 #ifdef PSX
   tpageinfo pginfo;
-#endif
+#else
   eid_t tpag;
+  void **prims_tail;
+#endif
   uint8_t *anims;
   char buf[256], *str;
-  void **prims_tail;
   uint32_t size, font_offset;
   int32_t arg;
-  int i, j, res, start;
+  int i, j, res;
 
   size = abs(obj->scale.x) / 27279; /* scale ignores flip */
 #ifdef PSX
   res = RGteCalcSpriteRotMatrix(
     &obj->vectors,
     (gool_vectors*)&cam_trans_prev,
-    !(obj->status_b & GOOL_FLAG_2D),
+    (obj->status_b & GOOL_FLAG_2D),
     size,
     &ms_rot,
     screen_proj,
@@ -1724,7 +1734,6 @@ void GoolTextObjectTransform(gool_object *obj, gool_text *text, int terms_skip, 
   for (i=0,j=0;j<terms_skip;i++) {
     if (str[i] == 0) { j++; }
   }
-  start = i;
   anims = obj->global->items[5];
   font_offset = obj->invincibility_state >> 8;
   if (font_offset == 0)
@@ -1732,10 +1741,11 @@ void GoolTextObjectTransform(gool_object *obj, gool_text *text, int terms_skip, 
   else
     font = (gool_font*)&anims[font_offset*4];
   sprintf(buf, &str[i], obj->sp[-2], obj->sp[-3], obj->sp[-4], obj->sp[-5]);
+  i = 0;
   while(buf[i++] != 0); /* skip to first null term char */
   i--;
-  if (i-- != start) { /* not a zero length str? */
-    while (i!=start) { /* truncate trailing spaces */
+  if (i-- != 0) { /* not a zero length str? */
+    while (i!=0) { /* truncate trailing spaces */
       if (buf[i] != ' ') { break; }
       i--;
     }
@@ -1745,11 +1755,10 @@ void GoolTextObjectTransform(gool_object *obj, gool_text *text, int terms_skip, 
   res = (int)NSLookup(&font->tpage);
   pginfo = *(tpageinfo*)&res;
   if (flag)
-    arg = GoolTextStringTransform(obj, str, 0, font, pginfo, size, 0);
+    arg = GoolTextStringTransform(obj, buf, 0, font, pginfo, size, 0);
   else
     arg = 0;
-  prims_tail = GpuGetPrimsTail();
-  GoolTextStringTransform(obj, str, -arg/2, font, pginfo, size, prims_tail);
+  GoolTextStringTransform(obj, buf, -arg/2, font, pginfo, size, ot);
 #else
   tpag = font->tpage;
   if (flag)
@@ -2339,6 +2348,10 @@ int GoolObjectInterpret(gool_object *obj, uint32_t flags, gool_state_ref *transi
     if (dbg) { dbg->obj_prev = *obj; }
 #endif
     res = 0;
+#ifdef CFLAGS_PROTO_APR08
+    if ((uint8_t*)obj->pc >= (uint8_t*)obj->global->items[2])
+      return ERROR_INVALID_RETURN;
+#endif
     instruction = *(obj->pc++);
     opcode = G_OPCODE(instruction);
     switch (opcode) {
@@ -3049,7 +3062,7 @@ void GoolOpMisc(gool_object *obj, uint32_t instruction) {
 #ifdef PSX
       uint32_t lid;
       lid = *(ptr) >> 8;
-      NsCdSeek(lid); /* seek disc to location of NSF file for lid */
+      NSCdSeek(lid); /* seek disc to location of NSF file for lid */
 #endif
       break;
     }
@@ -3610,10 +3623,6 @@ int GoolSendEvent(gool_object *sender, gool_object *recipient, uint32_t event, i
   uint32_t offs, status_c;
   uint32_t *code, flags;
   int res, i;
-#ifdef PSX
-   int test;
-#endif
-
   if (sender)
     sender->misc_flag = !!recipient;
   if (!recipient) { return SUCCESS; }
@@ -3803,36 +3812,41 @@ int GoolTransform(vec *in, vec *trans, ang *rot, vec *scale, vec *out) {
      TODO: ensure that the ang structure has layout 'yxz'
            ensure that other code is written under this assumption
   */
-  mat16 m1, m2;
   vec s_in, s_out;
 #ifdef PSX
-  int16_t *m;
-  int16_t rotx;
-  m=&m1.m;
-  s=sin(-angle12(rot->z));
-  c=cos(-angle12(rot->z));
-  m[0][0]=c;m[0][1]=-s;m[0][2]=     0;
-  m[1][0]=d;m[1][1]= c;m[1][2]=     0;
-  m[2][0]=0;m[2][1]= 0;m[2][2]=0x1000;
-  s=sin(-angle12(rot->y));
-  c=cos(-angle12(rot->y));
-  m=&m2.m;
+  MATRIX m1, m2;
+  int16_t (*m)[3], rotx;
+  int s, c;
+#else
+  mat16 m1, m2;
+  ang rot2;
+#endif
+
+#ifdef PSX
+  m=m1.m;
+  s=sin(angle12(rot->z));
+  c=cos(angle12(rot->z));
+  m[0][0]= c;m[0][1]=     0;m[0][2]=s;
+  m[1][0]= 0;m[1][1]=0x1000;m[1][2]=0;
+  m[2][0]=-s;m[2][1]=     0;m[2][2]=c;
+  s=sin(rot->y);
+  c=cos(rot->y);
+  m=m2.m;
   m[0][0]=0x1000;m[0][1]=0;m[0][2]= 0;
   m[1][0]=     0;m[1][1]=c;m[1][2]=-s;
   m[2][0]=     0;m[2][1]=s;m[2][2]= c;
   MulMatrix(&m1, &m2);
   rotx = rot->z-rot->x; /* tait-bryan angles !!! */
-  s = sin(-angle12(rotx));
-  c = cos(-angle12(rotx));
-  m = &m2.m;
+  s=sin(-angle12(rotx));
+  c=cos(-angle12(rotx));
+  m=m2.m;
   m[0][0]= c;m[0][1]=     0;m[0][2]=s;
   m[1][0]= 0;m[1][1]=0x1000;m[1][2]=0;
   m[2][0]=-s;m[2][1]=     0;m[2][2]=c;
   MulMatrix(&m1, &m2);
   if (scale)
-    ScaleMatrix(&m1, scale);
+    ScaleMatrix(&m1, (VECTOR*)scale);
 #else
-  ang rot2;
   rot2.x=rot->x-rot->z;rot2.y=rot->y;rot2.z=rot->z;
   SwRotMatrixYXY(&m1, &rot2);
   if (scale) {
@@ -3843,7 +3857,7 @@ int GoolTransform(vec *in, vec *trans, ang *rot, vec *scale, vec *out) {
   s_in.x = in->x>>4; /* 16 bit frac to 12 bit frac */
   s_in.y = in->y>>4;
   s_in.z = in->z>>4;
-  GfxTransform(&s_in, &m1, &s_out);
+  GfxTransform(&s_in, (mat16*)&m1, &s_out);
   s_out.x <<= 4; /* 12 bit frac to 16 bit frac */
   s_out.y <<= 4;
   s_out.z <<= 4;
@@ -3857,7 +3871,13 @@ int GoolTransform(vec *in, vec *trans, ang *rot, vec *scale, vec *out) {
 //----- (800248A0) --------------------------------------------------------
 int GoolTransform2(vec *in, vec *out, int flag) {
   mat16 *m_rot;
-  vec v_in, v_out;
+#ifdef PSX
+  vec16 v_in;
+  long gte_flag;
+#else
+  vec v_in;
+#endif
+  vec v_out;
 
   if (!flag) {
     m_rot = &ms_cam_rot;
@@ -3872,14 +3892,14 @@ int GoolTransform2(vec *in, vec *out, int flag) {
     v_in.z = (in->z - cam_trans_prev.z) >> 8;
   }
 #ifdef PSX
-  SetRotMatrix(m_rot);
-  SetTransMatrix(&m_trans);
-  RotTrans(v_in, out, &flag);
+  SetRotMatrix((MATRIX*)m_rot);
+  SetTransMatrix((MATRIX*)&mn_trans);
+  RotTrans((SVECTOR*)&v_in, (VECTOR*)&v_out, &gte_flag);
 #else
   SwRotTrans(&v_in, &v_out, &mn_trans.t, m_rot);
 #endif
   v_out.x <<= 8;
-  v_out.y = -(out->y << 8);
+  v_out.y = -(v_out.y << 8);
   v_out.z <<= 8;
   *out = v_out;
   return SUCCESS;
@@ -3887,31 +3907,36 @@ int GoolTransform2(vec *in, vec *out, int flag) {
 
 //----- (800249E0) --------------------------------------------------------
 int GoolProject(vec *in, vec *out) {
-  vec v_in;
 #ifdef PSX
-  int32_t p,flag;
-  int32_t sz0,sz1;
-#endif
+  SVECTOR v_in;
+  long sxy, p, flag;
+  long sz0, sz1, sz2;
+#else
+  vec v_in, r_out;
+  vec2 offs;
   int32_t sz2;
+#endif
 
+#ifdef PSX
+  v_in.vx = (in->x - cam_trans.x) >> 8;
+  v_in.vy = (in->y - cam_trans.y) >> 8;
+  v_in.vz = (in->z - cam_trans.z) >> 8;
+  SetRotMatrix((MATRIX*)&ms_cam_rot);
+  SetTransMatrix((MATRIX*)&mn_trans);
+  RotTransPers(&v_in, &sxy, &p, &flag);
+  ReadSZfifo3(&sz0, &sz1, &sz2);
+  out->x = (int16_t)sxy * 256;
+  out->y = -(int16_t)((uint32_t)sxy >> 16) * 256;
+#else
   v_in.x = (in->x - cam_trans.x) >> 8;
   v_in.y = (in->y - cam_trans.y) >> 8;
   v_in.z = (in->z - cam_trans.z) >> 8;
-#ifdef PSX
-  vec16 r_out;
-  SetRotMatrix(&ms_cam_rot);
-  SetTransMatrix(&mn_trans);
-  RotTransPers(&v_in, &r_out, &p, &flag);
-  ReadSZfifo3(&sz0, &sz1, &sz2);
-#else
-  vec r_out;
-  vec2 offs;
   offs.x=0;offs.y=0;
   SwRotTransPers(&v_in, &r_out, &mn_trans.t, &ms_cam_rot, &offs, screen_proj);
   sz2 = r_out.z;
-#endif
   out->x = (r_out.x) << 8;
   out->y = -(r_out.y) << 8;
+#endif
   out->z = sz2 << 8;
   return SUCCESS;
 }

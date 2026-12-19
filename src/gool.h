@@ -271,7 +271,7 @@ typedef struct _gool_object {
   union {
     gool_process;
     gool_process process;
-    uint32_t regs[0x1FC];
+    uint32_t regs[127];
   };
 } gool_object;
 

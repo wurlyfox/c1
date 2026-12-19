@@ -1,52 +1,83 @@
-﻿
 .text
+.set noreorder
+.set noat
+
+.globl RSlstDecodeForward
+.globl RSlstDecodeBackward
+.globl RMemcpy
+.globl RGpuResetOT
+.globl RIncTickCount
+.globl ticks_elapsed
+.globl RSqrMagnitude2
+.globl RSqrMagnitude3
+.globl RGteTransformSvtx
+.globl RGteTransformCvtx
+.globl RGteProjectBound
+.globl RGteTransformWorlds
+.globl RGteTransformWorldsFog
+.globl RGteTransformWorldsRipple
+.globl RGteTransformWorldsLightning
+.globl RGteTransformWorldsDark
+.globl RGteTransformWorldsDark2
+.globl RZoneQueryOctree
+.globl RPlotQueryWalls
+.globl RFindFloorY
+.globl RFindCeilY
+.globl RSin
+.globl RCos
+.globl RGteCalcObjectMatrices
+.globl RGteCalcObjectRotMatrix
+.globl RGteCalcSpriteRotMatrix
+.globl RGteTransformSprite
 
 .macro      copy_w_seq_unr src, dst, from=0, to=0x100, step=4
+.if         \from < \to
     addiu   \src, \step
     sw      \src, \from(\dst)
-.if         \to-\from
-    copy_w_seq_unr \src, \dst, "(\from+step)", \to, \step
+    copy_w_seq_unr \src, \dst, "(\from+\step)", \to, \step
 .endif
 .endm
 
 # save all regs to scratch memory
 .macro      ssave
-    sw      $s0, 0x1F800000
-    sw      $s1, 0x1F800004
-    sw      $s2, 0x1F800008
-    sw      $s3, 0x1F80000C
-    sw      $s4, 0x1F800010
-    sw      $s5, 0x1F800014
-    sw      $s6, 0x1F800018
-    sw      $s7, 0x1F80001C
-    sw      $t8, 0x1F800020
-    sw      $t9, 0x1F800024
-    sw      $k0, 0x1F800028
-    sw      $k1, 0x1F80002C
-    sw      $gp, 0x1F800030
-    sw      $sp, 0x1F800034
-    sw      $fp, 0x1F800038
-    sw      $ra, 0x1F80003C
+    lui     $at, 0x1F80
+    sw      $s0, 0x00($at)
+    sw      $s1, 0x04($at)
+    sw      $s2, 0x08($at)
+    sw      $s3, 0x0C($at)
+    sw      $s4, 0x10($at)
+    sw      $s5, 0x14($at)
+    sw      $s6, 0x18($at)
+    sw      $s7, 0x1C($at)
+    sw      $t8, 0x20($at)
+    sw      $t9, 0x24($at)
+    sw      $k0, 0x28($at)
+    sw      $k1, 0x2C($at)
+    sw      $gp, 0x30($at)
+    sw      $sp, 0x34($at)
+    sw      $fp, 0x38($at)
+    sw      $ra, 0x3C($at)
 .endm
 
 # reload all regs from scratch memory
 .macro      sload
-    lw      $s0, 0x1F800000
-    lw      $s1, 0x1F800004
-    lw      $s2, 0x1F800008
-    lw      $s3, 0x1F80000C
-    lw      $s4, 0x1F800010
-    lw      $s5, 0x1F800014
-    lw      $s6, 0x1F800018
-    lw      $s7, 0x1F80001C
-    lw      $t8, 0x1F800020
-    lw      $t9, 0x1F800024
-    lw      $k0, 0x1F800028
-    lw      $k1, 0x1F80002C
-    lw      $gp, 0x1F800030
-    lw      $sp, 0x1F800034
-    lw      $ra, 0x1F80003C
-    lw      $fp, 0x1F800038
+    lui     $at, 0x1F80
+    lw      $s0, 0x00($at)
+    lw      $s1, 0x04($at)
+    lw      $s2, 0x08($at)
+    lw      $s3, 0x0C($at)
+    lw      $s4, 0x10($at)
+    lw      $s5, 0x14($at)
+    lw      $s6, 0x18($at)
+    lw      $s7, 0x1C($at)
+    lw      $t8, 0x20($at)
+    lw      $t9, 0x24($at)
+    lw      $k0, 0x28($at)
+    lw      $k1, 0x2C($at)
+    lw      $gp, 0x30($at)
+    lw      $sp, 0x34($at)
+    lw      $ra, 0x3C($at)
+    lw      $fp, 0x38($at)
 .endm
 
 #
@@ -164,7 +195,7 @@ cos_\name\()_lt90:
 cos_\name\()_bt_90_180:
     addu    \r1, \st, \r1
     lh      \r1, -0x800(\r1)                 # \r1 = -sin_table[ang-0x400]  (ang - 90)
-    bgez    $zero, sin_\name\()_ret
+    bgez    $zero, cos_\name\()_ret
     negu    \r1, \r1
 cos_\name\()_gteq180:
 cos_\name\()_test_3:
@@ -227,15 +258,18 @@ tmp2 = $a3
 tmp3 = $t9
 
     ssave
-    move    idst, $zero                      # initialize dst index
-    move    rem_count, $zero                 # initialize rem node [poly id] count
+    li      null, 0xFFFF
+    lui     $ra, %hi(add_rem_loop_test_1)
+    addiu   $ra, $ra, %lo(add_rem_loop_test_1)
+    addu    idst, $zero, $zero               # initialize dst index
+    addu    rem_count, $zero, $zero          # initialize rem node [poly id] count
     addiu   rem, slst_delta, 8               # initialize rem node iterator
     lhu     tmp1, 4(slst_delta)
     nop
     sll     tmp1, 1
     addiu   tmp1, 4
     add     add_start, slst_delta, tmp1      # compute absolute address of add nodes
-    move    add, add_start                   # initialize add node iterator
+    addu    add, add_start, $zero            # initialize add node iterator
     lhu     tmp1, 6(slst_delta)
     nop
     sll     tmp1, 1
@@ -249,9 +283,9 @@ rem_next_1:
     addiu   rem, 2                           # increment rem node iterator
     slt     tmp3, rem, add_start
     beqz    tmp3, rem_next_null_1            # skip next 2 blocks if rem node iterator at end of rem nodes
-    move    rem_len, $zero                   # set default rem node poly id count
+    addu    rem_len, $zero, $zero            # set default rem node poly id count
 rem_next_valid_1a:
-    move    rem_node, tmp1
+    addu    rem_node, tmp1, $zero
     beq     rem_node, null, rem_next_null_1  # skip next block if rem node is null
 rem_next_valid_1b:
     andi    rem_idx, rem_node, 0xFFF         # get rem index
@@ -272,9 +306,9 @@ add_next_1:
     addiu   add, 2                           # increment add node iterator
     slt     tmp3, add, swap
     beqz    tmp3, add_next_null_1            # skip next 2 blocks if add node iterator at end of add nodes
-    move    add_len, $zero                   # set default add node poly id count
+    addu    add_len, $zero, $zero            # set default add node poly id count
 add_next_valid_1a:
-    move    add_node, tmp1
+    addu    add_node, tmp1, $zero
     beq     add_node, null, add_next_null_1  # skip next block if add node is null
 add_next_valid_1b:
     andi    add_idx, add_node, 0xFFF         # get add index
@@ -291,7 +325,7 @@ add_next_valid_inc_1:
     lhu     add_node, 0(add)                 # get next add node
     addiu   add, 2                           # increment add node iterator (to be derefernced in next iteration)
 add_rem_loop_init_1:
-    move    isrc, $zero                      # initialize src index
+    addu    isrc, $zero, $zero               # initialize src index
 add_rem_loop_1:
 rem_test_1:
     slt     tmp1, isrc, src_len
@@ -322,9 +356,9 @@ rem_next_2:
     addiu   rem, 2                           # increment rem node iterator
     slt     tmp3, rem, add_start
     beqz    tmp3, rem_next_null_2            # skip next 2 blocks if rem node iterator at end of rem nodes
-    move    rem_len, $zero                   # set default rem node poly id count
+    addu    rem_len, $zero, $zero            # set default rem node poly id count
 rem_next_valid_2a:
-    move    rem_node, tmp1
+    addu    rem_node, tmp1, $zero
     beq     rem_node, null, rem_next_null_2  # skip incrementing rem node iterator if current was rem node null
 rem_next_valid_2b:
     andi    rem_idx, rem_node, 0xFFF         # get rem index
@@ -368,9 +402,9 @@ add_next_2:
     addiu   add, 2                           # increment add node iterator
     slt     tmp3, add, swap
     beqz    tmp3, add_next_null_2            # skip next 2 blocks if add node iterator at end of add nodes
-    move    add_len, $zero                   # set default add node poly id count
+    addu    add_len, $zero, $zero            # set default add node poly id count
 add_next_valid_2a:
-    move    add_node, tmp1
+    addu    add_node, tmp1, $zero
     beq     add_node, null, add_next_null_2  # skip incrementing add node iterator if current add node was null
 add_next_valid_2b:
     andi    add_idx, add_node, 0xFFF         # get add index
@@ -400,7 +434,7 @@ copy_test_2:
     bnez    tmp3, copy_test_2_minr_1         # tmp1 = min((rem_idx-isrc)-1,(add_idx+rem_count)-isrc)
     nop
 copy_test_2_minl_1:
-    move    tmp1, tmp2
+    addu    tmp1, tmp2, $zero
 copy_test_2_minr_1:
     sub     tmp2, src_len, isrc
     addi    tmp2, -1                         # (src_len-isrc)-1
@@ -408,7 +442,7 @@ copy_test_2_minr_1:
     bnez    tmp3, copy_test_2_minr_2
     nop
 copy_test_2_minl_2:
-    move    tmp1, tmp2
+    addu    tmp1, tmp2, $zero
 copy_test_2_minr_2:                          # note: tmp1 = number of polyids to copy
     slti    tmp2, tmp1, 2
     beqz    tmp2, umemcpy16                  # goto do an optimized memcpy of polyids if tmp1 < 2
@@ -474,7 +508,7 @@ swap_parse_fmtb_1:                           # parse format b
     addiu   swap2, 2                         # get and parse additional hword for format b node
     andi    swap_r, tmp1, 0xFFF
 swap_do_1:                                   # do the swap
-    move    tmp3, swap_l                     # save current swap_l; it will need to be restored
+    addu    tmp3, swap_l, $zero              # save current swap_l; it will need to be restored
     addiu   swap_r, 1                        # swap_r is relative index of minimum 1
     addu    swap_r, swap_l                   # swap_r is relative to swap_l, so add for absolute index
     sll     swap_r, 1
@@ -487,7 +521,7 @@ swap_do_1:                                   # do the swap
     sh      tmp1, 0(swap_r)
     sh      tmp2, 0(swap_l)                  # swap
     bgez    $zero, swap_loop_1               # continue
-    move    swap_l, tmp3                     # restore the saved swap_l
+    addu    swap_l, tmp3, $zero              # restore the saved swap_l
 ret_decode_1:
     sh      idst, 0($a2)                     # write length to the destination list
     sload
@@ -512,8 +546,8 @@ isrc = $v1       # source list iterator (index-based)
 idst = $v0       # destination list iterator (index-based)
 add = $t7        # iterator/pointer to current add node
 rem = $s0        # iterator/pointer to current rem node
-swap = $t7       # iterator/pointer to current swap node
-swap_start = $t6 # pointer to the first swap node (or 1 short after the last add node)
+swap_iter = $t6  # iterator/pointer to current swap node
+swap_start = $t7 # pointer to the first swap node (or 1 short after the last add node)
 add_idx = $t0    # index in dst list at which to begin adding poly ids for the current add node
 rem_idx = $t1    # index in src list at which to begin removing poly ids for the current rem node
 add_len = $t2    # remaining number of poly ids to add for the current add node
@@ -529,27 +563,29 @@ tmp1 = $at
 tmp2 = $a3
 tmp3 = $t9
 
-swap = $t7
-start = $t6
+swap = $fp
     ssave
+    li      null, 0xFFFF
+    lui     $ra, %hi(add_rem_loop_test_2)
+    addiu   $ra, $ra, %lo(add_rem_loop_test_2)
     lhu     tmp1, 0(slst_delta)
     nop
     addi    tmp1, -1
     sll     tmp1, 1
     addiu   tmp1, 4
-    add     swap, slst_delta, tmp1           # compute absolute address of last swap node
+    add     swap_iter, slst_delta, tmp1      # compute absolute address of last swap node
     lhu     tmp1, 6(slst_delta)
     nop
     sll     tmp1, 1
     addiu   tmp1, 4
     add     swap_start, slst_delta, tmp1     # compute absolute address of start of swap nodes
 swap_loop_2:
-    slt     tmp2, swap, swap_start
-    bnez    tmp2, ret_decode_2               # break loop if swap node iterator at start of swap nodes
+    slt     tmp2, swap_iter, swap_start
+    bnez    tmp2, addrem_init_2              # finish swapping before applying removals and additions
     nop
 swap_next_2:
-    lhu     tmp1, 0(swap)                    # get next swap node
-    addiu   swap, -2                         # decrement swap node iterator
+    lhu     tmp1, 0(swap_iter)               # get next swap node
+    addi    swap_iter, -2                    # decrement swap node iterator
     beq     tmp1, null, swap_loop_2          # skip if swap node is null
 swap_next_valid_2:
 
@@ -565,7 +601,7 @@ swap_parse_fmtbc_2:                          # parse format b or c
     li      tmp3, 0x4000
     bne     tmp2, tmp3, swap_parse_fmtb_2    # goto parse format b if bit 15 is clear
 swap_test_next_fmtb_2:                       # else...
-    lhu     tmp2, 0(swap)                    # peek at the next (previous memory-wise) swap node
+    lhu     tmp2, 0(swap_iter)               # peek at the next (previous memory-wise) swap node
     nop
     andi    tmp3, tmp2, 0x8000
     beqz    tmp3, swap_parse_next_fmtb_2     # goto parse it if its a format b (or c?)
@@ -575,7 +611,7 @@ swap_parse_fmtc_2a:                          # else parse the cur node as a form
     bgez    $zero, swap_parse_fmtc_2b        # goto do the remainder of the parse
     nop
 swap_parse_next_fmtb_2:
-    lhu     tmp2, -2(swap)
+    lhu     tmp2, -2(swap_iter)
     nop
     andi    swap_l, tmp2, 0xFFF              # extract bits [from next format b node] as left relative index
 swap_parse_fmtc_2b:
@@ -587,8 +623,8 @@ swap_parse_fmtc_2b:
     addu    swap_l, tmp2                     # add tmp2 to swap_l [left relative index from either cur format c or next format b]
 swap_parse_fmtb_2:                           # parse format b
     andi    swap_r, tmp1, 0xFFF
-    lhu     tmp1, 0(swap2)
-    addiu   swap2, -2                        # get and parse additional hword for format b node
+    lhu     tmp1, 0(swap_iter)
+    addi    swap_iter, -2                    # get and parse additional hword for format b node
     andi    swap_l, tmp1, 0xFFF
 swap_do_2:                                   # do the swap
     addiu   swap_r, 1                        # swap_r is relative index of minimum 1
@@ -603,17 +639,18 @@ swap_do_2:                                   # do the swap
     sh      tmp1, 0(swap_r)
     sh      tmp2, 0(swap_l)                  # swap
     bgez    $zero, swap_loop_2               # continue
+    nop
 addrem_init_2:
-    move    idst, $zero                      # initialize dst index
-    move    add_count, $zero                 # initialize add node [poly id] count
-    move    rem_count, $zero                 # initialize rem node [poly id] count
+    addu    idst, $zero, $zero               # initialize dst index
+    addu    rem_count, $zero, $zero          # initialize rem node [poly id] count
+    addu    add_count, $zero, $zero          # initialize add node [poly id] count
     addiu   add, slst_delta, 8               # initialize add node iterator
     lhu     tmp1, 4(slst_delta)
     nop
     sll     tmp1, 1
     addiu   tmp1, 4
     add     swap, slst_delta, tmp1           # compute absolute address of swap nodes
-    move    rem, swap                        # initialize rem node iterator
+    addu    rem, swap, $zero                 # initialize rem node iterator
     lhu     tmp1, 6(slst_delta)
     nop
     sll     tmp1, 1
@@ -627,9 +664,9 @@ rem_next_3:
     addiu   rem, 2                           # increment rem node iterator
     slt     tmp3, rem, add_start
     beqz    tmp3, rem_next_null_3            # skip next 2 blocks if rem node iterator at end of rem nodes
-    move    rem_len, $zero                   # set default rem node poly id count
+    addu    rem_len, $zero, $zero            # set default rem node poly id count
 rem_next_valid_3a:
-    move    rem_node, tmp1
+    addu    rem_node, tmp1, $zero
     beq     rem_node, null, rem_next_null_3  # skip next block if rem node is null
 rem_next_valid_3b:
     andi    rem_idx, rem_node, 0xFFF         # get rem index
@@ -650,9 +687,9 @@ add_next_3:
     addiu   add, 2                           # increment add node iterator
     slt     tmp3, add, swap
     beqz    tmp3, add_next_null_3            # skip next 2 blocks if add node iterator at end of add nodes
-    move    add_len, $zero                   # set default add node poly id count
+    addu    add_len, $zero, $zero            # set default add node poly id count
 add_next_valid_3a:
-    move    add_node, tmp1
+    addu    add_node, tmp1, $zero
     beq     add_node, null, add_next_null_3  # skip next block if add node is null
 add_next_valid_3b:
     andi    add_idx, add_node, 0xFFF         # get add index
@@ -669,7 +706,7 @@ add_next_valid_inc_3:
     lhu     add_node, 0(add)                 # get next add node
     addiu   add, 2                           # increment add node iterator (to be derefernced in next iteration)
 add_rem_loop_init_2:
-    move    isrc, $zero                      # initialize src index
+    addu    isrc, $zero, $zero               # initialize src index
 add_rem_loop_3:
 rem_test_3:
     slt     tmp1, isrc, src_len
@@ -677,7 +714,7 @@ rem_test_3:
     and     tmp1, tmp2
     beqz    tmp1, add_test_3                 # skip removal if isrc >= src_len || rem_len <= 0
 rem_test_4:
-    addi    tmp1, rem_idx, rem_count
+    add     tmp1, rem_idx, rem_count
     sub     tmp1, isrc
     bnez    tmp1, add_test_3                 # skip removal if ((rem_idx+rem_count)-isrc) == 0
     nop
@@ -700,9 +737,9 @@ rem_next_4:
     addiu   rem, 2                           # increment rem node iterator
     slt     tmp3, rem, add_start
     beqz    tmp3, rem_next_null_4            # skip next 2 blocks if rem node iterator at end of rem nodes
-    move    rem_len, $zero                   # set default rem node poly id count
+    addu    rem_len, $zero, $zero            # set default rem node poly id count
 rem_next_valid_4a:
-    move    rem_node, tmp1
+    addu    rem_node, tmp1, $zero
     beq     rem_node, null, rem_next_null_4  # skip incrementing rem node iterator if current was rem node null
 rem_next_valid_4b:
     andi    rem_idx, rem_node, 0xFFF         # get rem index
@@ -727,7 +764,7 @@ add_test_4:
     sub     tmp1, add_count
     addiu   tmp1, -1
     sub     tmp1, isrc
-    bnez    tmp1, copy_test_4                # skip addition if (add_idx+rem_count)-add_count-1-isrc != 0
+    bnez    tmp1, copy_test_3                # skip addition if (add_idx+rem_count)-add_count-1-isrc != 0
 add_do_3:
     andi    tmp1, add_node, 0x7FFF           # clear polyid interleave bit
     sh      tmp1, 0(dst)                     # put polyid in dst list
@@ -749,9 +786,9 @@ add_next_4:
     addiu   add, 2                           # increment add node iterator
     slt     tmp3, add, swap
     beqz    tmp3, add_next_null_4            # skip next 2 blocks if add node iterator at end of add nodes
-    move    add_len, $zero                   # set default add node poly id count
+    addu    add_len, $zero, $zero            # set default add node poly id count
 add_next_valid_4a:
-    move    add_node, tmp1
+    addu    add_node, tmp1, $zero
     beq     add_node, null, add_next_null_4  # skip incrementing add node iterator if current add node was null
 add_next_valid_4b:
     andi    add_idx, add_node, 0xFFF         # get add index
@@ -783,7 +820,7 @@ copy_test_4:
     bnez    tmp3, copy_test_4_minr_1         # tmp1 = min((rem_idx+rem_count)-isrc,(add_idx+add_count)+rem_count-1-isrc)
     nop
 copy_test_4_minl_1:
-    move    tmp1, tmp2
+    addu    tmp1, tmp2, $zero
 copy_test_4_minr_1:
     sub     tmp2, src_len, isrc
     addi    tmp2, -1                         # (src_len-isrc)-1
@@ -791,7 +828,7 @@ copy_test_4_minr_1:
     bnez    tmp3, copy_test_4_minr_2
     nop
 copy_test_4_minl_2:
-    move    tmp1, tmp2
+    addu    tmp1, tmp2, $zero
 copy_test_4_minr_2:
     slti    tmp2, tmp1, 2
     beqz    tmp2, umemcpy16                  # goto do an optimized memcpy of polyids if tmp1 (count) >= 2
@@ -809,7 +846,7 @@ add_rem_loop_test_2:
     or      tmp1, tmp2
     slt     tmp2, $zero, rem_len
     or      tmp1, tmp2
-    bnez    tmp1, add_rem_loop_2             # continue looping if isrc < src_len || add_len > 0 || rem_len > 0
+    bnez    tmp1, add_rem_loop_3             # continue looping if isrc < src_len || add_len > 0 || rem_len > 0
     nop
 ret_decode_2:
     sh      idst, 0($a2)                     # write length to the destination list
@@ -819,6 +856,7 @@ ret_decode_2:
 
 #
 # partial loop-unrolled hword memcpy
+# (specific to SLST decoding routines)
 #
 # at = count
 # t6 = src (hword pointer)
@@ -862,7 +900,8 @@ umemcpy16_test_4:
 umemcpy16_bt_4_8:                            # count is between 4 and 8
     andi    $s5, $at, 3
     subu    $at, $s5                         # floor count to nearest multiple of 4 (4=>4, 5=>4, 6=>4, 7=>4, 8=>8)
-    li      $s4, umemcpy16_gteq9_inc
+    lui     $s4, %hi(umemcpy16_gteq9_inc)
+    addiu   $s4, $s4, %lo(umemcpy16_gteq9_inc)
     sll     $s2, $at, 2
     subu    $s4, $s2
     jr      $s4                              # jump to one of the 2 jump dests below, to copy either the next 4 or 8 hwords
@@ -870,7 +909,7 @@ umemcpy16_bt_4_8:                            # count is between 4 and 8
 # ---------------------------------------------------------------------------
 umemcpy16_gteq9:
     addiu   $s5, $at, -8                     # decrement count by 8
-    li      $at, 8                           # temporarily replace count with the increment amount
+    ori     $at, $zero, 8                    # temporarily replace count with the increment amount
     lw      $s3, 0xC(src)  # jump dest       # copy the next 8 hwords/4 words
     lw      $s2, 8(src)                      # ...
     sw      $s3, 0xC(dst)
@@ -885,7 +924,7 @@ umemcpy16_gteq9_inc:
     addu    dst, $at
     addu    dst, $at                         # increment dst by 16 bytes/8 hwords
     bgez    $zero, umemcpy16_loop            # continue
-    move    $at, $s5                         # restore the decremented count
+    addu    $at, $s5, $zero                  # restore the decremented count
 umemcpy16_mdst:                              # dst is misaligned...
 umemcpy16_mdst_test_1:
     sltiu   $s2, $at, 4
@@ -896,7 +935,8 @@ umemcpy16_mdst_test_2:
 umemcpy16_mdst_bt_4_8:                       # count is between 4 and 8
     andi    $s5, $at, 3                      # s5 = count % 4; this will be the remaining count after the below copy, and will be restored
     subu    $at, $s5                         # temporarily floor count to nearest multiple of 4
-    li      $s4, umemcpy16_mdst_copy
+    lui     $s4, %hi(umemcpy16_mdst_inc)
+    addiu   $s4, $s4, %lo(umemcpy16_mdst_inc)
     sll     $s3, $at, 2
     addu    $s3, $at
     sll     $s3, 1
@@ -909,7 +949,7 @@ umemcpy16_mdst_bt_4_8:                       # count is between 4 and 8
 # ---------------------------------------------------------------------------
 umemcpy16_mdst_copy:
     addiu   $s5, $at, -8                     # decrement count by 8 to get remaining count (when count >= 9)
-    li      $at, 8
+    ori     $at, $zero, 8
     addu    $a3, $at, $at
     addu    $a3, dst, $a3
     lhu     $s2, 0($a3)                      # load 9th hword from dst *((uint16_t*)dst+8)
@@ -939,19 +979,20 @@ umemcpy16_mdst_inc:
     addu    src, $at                         # increment src by count*sizeof(uint16_t) bytes (8 or 16)
     addu    dst, $at
     addu    dst, $at                         # increment dst by count*sizeof(uint16_t) bytes (8 or 16)
-    bgez    $zero, umemcpy16_loop            # continue
-    move    $at, $s5                         # restore the remaining count
+    bgez    $zero, umemcpy16_mdst            # continue
+    addu    $at, $s5, $zero                  # restore the remaining count
 umemcpy16_msrc:                              # src is misaligned...
 umemcpy16_msrc_test_1:
     sltiu   $s2, $at, 4                      # if count < 4, goto count-specific hword copy
-    bnez    $s2, loc_80033ED4
+    bnez    $s2, umemcpy16_lteq5
 umemcpy16_msrc_test_2:
     sltiu   $s2, $at, 9
-    beqz    $s2, loc_80033E58                # if count >= 9, goto count-specific hword copy for misaligned src
+    beqz    $s2, umemcpy16_msrc_copy         # if count >= 9, goto count-specific hword copy for misaligned src
 umemcpy16_msrc_bt_4_8:                       # count is between 4 and 8
     andi    $s5, $at, 3                      # s5 = count % 4; this will be the remaining count after the below copy, and will be restored
     subu    $at, $s5                         # temporarily floor count to nearest multiple of 4
-    li      $s4, umemcpy16_msrc_copy
+    lui     $s4, %hi(umemcpy16_msrc_inc)
+    addiu   $s4, $s4, %lo(umemcpy16_msrc_inc)
     sll     $s3, $at, 2
     addu    $s3, $at
     sll     $s3, 1
@@ -964,7 +1005,7 @@ umemcpy16_msrc_bt_4_8:                       # count is between 4 and 8
 # ---------------------------------------------------------------------------
 umemcpy16_msrc_copy:
     addiu   $s5, $at, -8                     # decrement count by 8 to get remaining count (when count >= 9)
-    li      $at, 8         # jump dst
+    ori     $at, $zero, 8         
     addu    $a3, $at, $at
     addu    $a3, src, $a3
     lhu     $s2, -2($a3)                     # load 8th hword from src *((uint16_t*)src+7)
@@ -993,11 +1034,12 @@ umemcpy16_msrc_inc:
     addu    src, $at                         # increment src by count*sizeof(uint16_t) bytes (8 or 16)
     addu    dst, $at
     addu    dst, $at                         # increment dst by count*sizeof(uint16_t) bytes (8 or 16)
-    bgez    $zero, umemcpy16_loop            # continue
-    move    $at, $s5                         # restore the remaining count
+    bgez    $zero, umemcpy16_msrc            # continue
+    addu    $at, $s5, $zero                  # restore the remaining count
 umemcpy16_lteq5:
     lhu     $s2, 0(src)
-    li      $s4, umemcpy_lteq5_copy
+    lui     $s4, %hi(umemcpy16_lteq5_copy)
+    addiu   $s4, $s4, %lo(umemcpy16_lteq5_copy)
     sll     $s3, $at, 5
     addu    $s4, $s3                         # calc address for the appropriate 32 byte section
     sll     $s3, $at, 1
@@ -1027,7 +1069,7 @@ umemcpy16_lteq5_copy:                        # below sections copy 0,1,2,3,4, an
     lhu     $s2, -2(src)
     sh      $s3, -4(dst)
     jr      $ra
-    sh      $s2, -2(src)
+    sh      $s2, -2(dst)
 # ---------------------------------------------------------------------------
     .word 0, 0
 # ---------------------------------------------------------------------------
@@ -1038,7 +1080,7 @@ umemcpy16_lteq5_copy:                        # below sections copy 0,1,2,3,4, an
     lhu     $s3, -2(src)
     sh      $s2, -4(dst)
     jr      $ra
-    sh      $s3, -2(src)
+    sh      $s3, -2(dst)
     addi    $at, -1
 umemcpy16_eq5:
 umemcpy16_eq5_loop:
@@ -1053,16 +1095,253 @@ umemcpy16_ret:
     nop
 
 #
+# partial loop-unrolled hword memcpy
+#
+# a0 = src (hword pointer)
+# a1 = dst (hword pointer)
+# a2 = count (hwords)
+#
+RMemcpy:
+RMemcpy_test_1:
+    slti    $at, $a2, 5
+    bnez    $at, RMemcpy_lteq5               # if count < 5, goto count-specific hword copy
+RMemcpy_test_2:
+    andi    $at, $a0, 3
+    beqz    $at, RMemcpy_test_asrc           # if src is word-aligned
+RMemcpy_test_msrc:
+    andi    $v0, $a1, 3
+    beqz    $v0, RMemcpy_msrc                # if dst is word-aligned (and src is not)
+    nop
+RMemcpy_misal:                               # src and dst are non-word-aligned
+    lhu     $at, 0($a0)
+    addiu   $a0, 2
+    sh      $at, 0($a1)
+    addiu   $a1, 2                           # copy an hword so src and dst are word-aligned
+    bgez    $zero, RMemcpy_loop
+    addiu   $a2, -1
+    jr      $ra
+    nop
+# ---------------------------------------------------------------------------
+RMemcpy_test_asrc:
+    bnez    $v0, RMemcpy_mdst                # if dst is non-word-aligned
+    nop
+RMemcpy_loop:
+RMemcpy_test_3:
+    sltiu   $at, $a2, 4
+    bnez    $at, RMemcpy_lteq5               # if count < 4, goto count-specific hword copy
+RMemcpy_test_4:
+    sltiu   $at, $a2, 9
+    beqz    $at, RMemcpy_gteq9               # if count >= 9, copy the next 8 hwords
+RMemcpy_bt_4_8:                              # count is between 4 and 8
+    andi    $v1, $a2, 3
+    subu    $a2, $v1                         # floor count to nearest multiple of 4 (4=>4, 5=>4, 6=>4, 7=>4, 8=>8)
+    lui     $t0, %hi(RMemcpy_gteq9_inc)
+    addiu   $t0, $t0, %lo(RMemcpy_gteq9_inc)
+    sll     $at, $a2, 2
+    subu    $t0, $at
+    jr      $t0                              # jump to copy either the next 4 or 8 hwords
+    nop
+# ---------------------------------------------------------------------------
+RMemcpy_gteq9:
+    addiu   $v1, $a2, -8                     # decrement count by 8
+    ori     $a2, $zero, 8                    # temporarily replace count with the increment amount
+    lw      $v0, 0xC($a0)  # jump dest       # copy the next 8 hwords/4 words
+    lw      $at, 8($a0)
+    sw      $v0, 0xC($a1)
+    sw      $at, 8($a1)
+    lw      $v0, 4($a0)    # jump dest
+    lw      $at, 0($a0)
+    sw      $v0, 4($a1)
+    sw      $at, 0($a1)
+RMemcpy_gteq9_inc:
+    addu    $a0, $a2
+    addu    $a0, $a2                         # increment src by count*sizeof(uint16_t) bytes
+    addu    $a1, $a2
+    addu    $a1, $a2                         # increment dst by count*sizeof(uint16_t) bytes
+    bgez    $zero, RMemcpy_loop
+    addu    $a2, $v1, $zero                  # restore the remaining count
+RMemcpy_mdst:                                # dst is misaligned...
+RMemcpy_mdst_test_1:
+    sltiu   $at, $a2, 4
+    bnez    $at, RMemcpy_lteq5               # if count < 4, goto count-specific hword copy
+RMemcpy_mdst_test_2:
+    sltiu   $at, $a2, 9
+    beqz    $at, RMemcpy_mdst_copy           # if count >= 9, copy the next 8 hwords
+RMemcpy_mdst_bt_4_8:                         # count is between 4 and 8
+    andi    $v1, $a2, 3                      # v1 = count % 4; this will be the remaining count after the below copy
+    subu    $a2, $v1                         # temporarily floor count to nearest multiple of 4
+    lui     $t0, %hi(RMemcpy_mdst_inc)
+    addiu   $t0, $t0, %lo(RMemcpy_mdst_inc)
+    sll     $v0, $a2, 2
+    addu    $v0, $a2
+    sll     $v0, 1
+    subu    $t0, $v0                         # select the jump dest for 4 or 8 hwords ((uint32_t*)RMemcpy_mdst_inc - count*3)
+    addu    $t1, $a2, $a2
+    addu    $t1, $a1, $t1
+    lhu     $at, 0($t1)                      # load the 5th or 9th hword from dst
+    jr      $t0
+    nop
+# ---------------------------------------------------------------------------
+RMemcpy_mdst_copy:
+    addiu   $v1, $a2, -8                     # decrement count by 8
+    ori     $a2, $zero, 8
+    addu    $t1, $a2, $a2
+    addu    $t1, $a1, $t1
+    lhu     $at, 0($t1)                      # load 9th hword from dst
+    lw      $t2, 0xC($a0)  # jump dest       # load 8th and 7th hwords from src
+    sll     $v0, $at, 16                     # shift 9th hword from dst to upper hword
+    srl     $t1, $t2, 16                     # shift 8th hword from src to lower hword
+    or      $v0, $t1
+    sw      $v0, 0xE($a1)                    # store as 9th and 8th hwords of dst
+    lw      $at, 8($a0)                      # load 6th and 5th hwords from src
+    sll     $v0, $t2, 16                     # shift 7th hword from src to upper hword
+    srl     $t1, $at, 16                     # shift 6th hword from src to lower hword
+    or      $v0, $t1
+    sw      $v0, 0xA($a1)                    # store as 7th and 6th hwords of dst
+    lw      $t2, 4($a0)    # jump dest       # load 4th and 3rd hwords from src
+    sll     $v0, $at, 16                     # shift 5th hword from src to upper hword
+    srl     $t1, $t2, 16                     # shift 4th hword from src to lower hword
+    or      $v0, $t1
+    sw      $v0, 6($a1)                      # store as 5th and 4th hwords of dst
+    lw      $at, 0($a0)                      # load 2nd and 1st hwords from src
+    sll     $v0, $t2, 16                     # shift 3rd hword from src to upper hword
+    srl     $t1, $at, 16                     # shift 2nd hword from src to lower hword
+    or      $v0, $t1
+    sw      $v0, 2($a1)                      # store as 3rd and 2nd hwords of dst
+RMemcpy_mdst_inc:
+    sh      $at, 0($a1)                      # store 1st hword from src as 1st hword of dst
+    addu    $a0, $a2
+    addu    $a0, $a2                         # increment src by count*sizeof(uint16_t) bytes
+    addu    $a1, $a2
+    addu    $a1, $a2                         # increment dst by count*sizeof(uint16_t) bytes
+    bgez    $zero, RMemcpy_mdst
+    addu    $a2, $v1, $zero                  # restore the remaining count
+RMemcpy_msrc:                                # src is misaligned...
+RMemcpy_msrc_test_1:
+    sltiu   $at, $a2, 4
+    bnez    $at, RMemcpy_lteq5               # if count < 4, goto count-specific hword copy
+RMemcpy_msrc_test_2:
+    sltiu   $at, $a2, 9
+    beqz    $at, RMemcpy_msrc_copy           # if count >= 9, copy the next 8 hwords
+RMemcpy_msrc_bt_4_8:                         # count is between 4 and 8
+    andi    $v1, $a2, 3                      # v1 = count % 4; this will be the remaining count after the below copy
+    subu    $a2, $v1                         # temporarily floor count to nearest multiple of 4
+    lui     $t0, %hi(RMemcpy_msrc_inc)
+    addiu   $t0, $t0, %lo(RMemcpy_msrc_inc)
+    sll     $v0, $a2, 2
+    addu    $v0, $a2
+    sll     $v0, 1
+    subu    $t0, $v0                         # select the jump dest for 4 or 8 hwords ((uint32_t*)RMemcpy_msrc_inc - count*3)
+    addu    $t1, $a2, $a2
+    addu    $t1, $a0, $t1
+    lhu     $at, -2($t1)                     # load the 4th or 8th hword from src
+    jr      $t0
+    nop
+# ---------------------------------------------------------------------------
+RMemcpy_msrc_copy:
+    addiu   $v1, $a2, -8                     # decrement count by 8
+    ori     $a2, $zero, 8
+    addu    $t1, $a2, $a2
+    addu    $t1, $a0, $t1
+    lhu     $at, -2($t1)                     # load 8th hword from src
+    lw      $t2, 0xA($a0)                    # load 7th and 6th hwords from src
+    sll     $v0, $at, 16                     # shift 8th hword from src to upper hword
+    srl     $t1, $t2, 16                     # shift 7th hword from src to lower hword
+    or      $v0, $t1
+    sw      $v0, 0xC($a1)                    # store as 8th and 7th hwords of dst
+    lw      $at, 6($a0)                      # load 5th and 4th hwords from src
+    sll     $v0, $t2, 16                     # shift 6th hword from src to upper hword
+    srl     $t1, $at, 16                     # shift 5th hword from src to lower hword
+    or      $v0, $t1         # jump dest
+    sw      $v0, 8($a1)                      # store as 6th and 5th hwords of dst
+    lw      $t2, 2($a0)                      # load 3rd and 2nd hwords from src
+    sll     $v0, $at, 16                     # shift 4th hword from src to upper hword
+    srl     $t1, $t2, 16                     # shift 3rd hword from src to lower hword
+    or      $v0, $t1
+    sw      $v0, 4($a1)                      # store as 4th and 3rd hwords of dst
+    lw      $at, -2($a0)                     # load 1st hword and the hword before src
+    sll     $v0, $t2, 16                     # shift 2nd hword from src to upper hword
+    srl     $t1, $at, 16                     # shift 1st hword from src to lower hword
+    or      $v0, $t1
+    sw      $v0, 0($a1)                      # store as 2nd and 1st hwords of dst
+RMemcpy_msrc_inc:
+    addu    $a0, $a2
+    addu    $a0, $a2                         # increment src by count*sizeof(uint16_t) bytes
+    addu    $a1, $a2
+    addu    $a1, $a2                         # increment dst by count*sizeof(uint16_t) bytes
+    bgez    $zero, RMemcpy_msrc
+    addu    $a2, $v1, $zero                  # restore the remaining count
+RMemcpy_lteq5:
+    lhu     $at, 0($a0)
+    lui     $t0, %hi(RMemcpy_lteq5_copy)
+    addiu   $t0, $t0, %lo(RMemcpy_lteq5_copy)
+    sll     $v0, $a2, 5
+    addu    $t0, $v0                         # calc address for the appropriate 32 byte section
+    jr      $t0
+    nop
+RMemcpy_lteq5_copy:                          # copy 0,1,2,3,4, or >=5 hwords, respectively
+    jr      $ra
+    nop
+# ---------------------------------------------------------------------------
+    .word 0, 0, 0, 0, 0, 0
+# ---------------------------------------------------------------------------
+    jr      $ra
+    sh      $at, 0($a1)
+# ---------------------------------------------------------------------------
+    .word 0, 0, 0, 0, 0, 0
+# ---------------------------------------------------------------------------
+    lhu     $v0, 2($a0)
+    sh      $at, 0($a1)
+    jr      $ra
+    sh      $v0, 2($a1)
+# ---------------------------------------------------------------------------
+    .word 0, 0, 0, 0
+# ---------------------------------------------------------------------------
+    lhu     $v0, 2($a0)
+    sh      $at, 0($a1)
+    lhu     $at, 4($a0)
+    sh      $v0, 2($a1)
+    jr      $ra
+    sh      $at, 4($a1)
+# ---------------------------------------------------------------------------
+    .word 0, 0
+# ---------------------------------------------------------------------------
+    lhu     $v0, 2($a0)
+    sh      $at, 0($a1)
+    lhu     $at, 4($a0)
+    sh      $v0, 2($a1)
+    lhu     $v0, 6($a0)
+    sh      $at, 4($a1)
+    jr      $ra
+    sh      $v0, 6($a1)
+# ---------------------------------------------------------------------------
+RMemcpy_eq5:
+    beqz    $a2, RMemcpy_ret
+    addiu   $a2, -1
+RMemcpy_eq5_loop:
+    lhu     $at, 0($a0)
+    addiu   $a0, 2
+    sh      $at, 0($a1)
+    addiu   $a1, 2
+    bnez    $a2, RMemcpy_eq5_loop
+    addiu   $a2, -1
+RMemcpy_ret:
+    jr      $ra
+    nop
+RMemcpy_end:
+
+#
 # reset the ot with an incrementing sequence of tags
 #
 # a0 = base address of sequence
 # a1 = length of ot in words
 #
+.text
 RGpuResetOT:
-    li      t0, 0xFFFFFF
+    li      $t0, 0xFFFFFF
     and     $at, $a0, $t0
     srl     $a1, 6
-    addui   $a1, -1
+    addiu   $a1, -1
 ot_copy_loop:
     copy_w_seq_unr $at, $a0, 0, 0x100
     beqz    $a1, ret_ot_copy
@@ -1071,6 +1350,7 @@ ot_copy_loop:
     addi    $a1, -1
 ret_ot_copy:
     jr      $ra
+    sw      $t0, -4($a0)
 
 #
 # increment the total number of ticks elapsed
@@ -1079,14 +1359,19 @@ ret_ot_copy:
 # which is triggered for each root counter tick
 #
 RIncTickCount:
-    li      $v1, ticks_elapsed
+    lui     $v1, %hi(ticks_elapsed)
+    addiu   $v1, $v1, %lo(ticks_elapsed)
     lw      $v0, 0($v1)
     nop
     addiu   $v0, 1
     jr      $ra
     sw      $v0, 0($v1)
 # ---------------------------------------------------------------------------
+.data
+.align 2
 ticks_elapsed: .word 0
+
+.text
 
 #
 # compute the squared magnitude of 2 values (v1^2 + v2^2)
@@ -1218,6 +1503,9 @@ verts = $t3
 regions = $s7
 poly_idx = $t5
 flag = $t7
+cull_mask = $t0
+texinfos = $t4
+i_poly = poly_idx
     ssave
     lw      cull_mask, arg_10($sp)           # get mask value for backface culling
     lw      $t1, arg_14($sp)                 # get far value argument
@@ -1226,7 +1514,7 @@ flag = $t7
     lw      flag, arg_20($sp)
     sll     $t1, 2                           # multiply far value as an index by sizeof(void*) to convert to an ot offset
     li      $t9, 0xFFFFFF                    # load mask for selecting lower 3 bytes
-    li      $t8, 0x60  # '`'                 # load mask for selecting semi-trans mode
+    ori     $t8, $zero, 0x60  # '`'          # load mask for selecting semi-trans mode
     lui     $gp, 0x600                       # load len for POLY_G3
     lw      $at, 8($a0)                      # $at = frame->x
     lw      $v0, 0xC($a0)                    # $v0 = frame->y
@@ -1315,11 +1603,11 @@ transform_svtx_loop:
     cop2    0x280030                         # translate, rotate, and perspective transform verts
     cfc2    $sp, $31                         # get GTE flag
     mtc2    $a0, $6                          # set GTE RGB = texinfo rgb value
-    bltz    $sp, loc_80034A98                # skip this poly if transformation resulted in limiting
+    bltz    $sp, transform_svtx_continue     # skip this poly if transformation resulted in limiting
 transform_svtx_test_backface_cull:
     srl     $s6, $a0, 24                     # shift down upper byte of texinfo word 1
     andi    $sp, $s6, 0x10                   # select the 'skip backface culling' flag bit
-    bnez    $sp, loc_800347CC                # if set then skip backface culling
+    bnez    $sp, transform_svtx_test_flat_shaded # if set then skip backface culling
     nop
 transform_svtx_backface_cull:
     cop2    0x1400006                        # do GTE normal clipping
@@ -1368,7 +1656,7 @@ transform_svtx_phong_shaded:
                                              # (output is GTE RGB0, RGB1, RGB2)
 transform_svtx_test_textured:
     andi    $sp, $s6, 0x80                   # test bit 32 of texinfo word 1 (is_textured)
-    beqz    $sp, loc_800349D8                # if not set then goto non-textured poly case
+    beqz    $sp, create_poly_g3_2            # if not set then goto non-textured poly case
     nop
 transform_svtx_textured:
 create_poly_gt3_4:
@@ -1414,7 +1702,7 @@ create_poly_gt3_5:
     sll     $ra, $fp, 8                      # shift y_offs to upper byte of lower halfword
     srl     $fp, $s0, 10
     andi    $fp, 0xF8                        # get bits 14-18 from texinfo word 3 (offs_x) as bits 4-8
-    srlv    $fp, $s2                         # divide by 2^(color_mode) (as the value is stored * 2^(color_mode))
+    srlv    $fp, $fp, $s2                    # divide by 2^(color_mode) (as the value is stored * 2^(color_mode))
     or      $s2, $fp, $ra                    # or with the value with y_offs in upper byte
     srl     $fp, $s3, 16                     # shift down xy value for the second region point
     addu    $fp, $s2                         # add it to the or'ed x_offs/y_offs value (this produces uv for vert 2)
@@ -1446,28 +1734,28 @@ transform_svtx_test_z_max1_1:                # vert z values instead of the sum 
     slt     $s6, $sp, $fp
     beqz    $s6, transform_svtx_test_z_max3_1 # skip to test vert 3 z as a max if vert 1 z > vert 2 z
 transform_svtx_z_max1_1:
-    move    $s4, $sp                         # and set max vert z as vert 1 z
+    addu    $s4, $sp, $zero                  # and set max vert z as vert 1 z
 transform_svtx_z_max2_1:
-    move    $s4, $fp                         # else set max vert z as vert 2 z
+    addu    $s4, $fp, $zero                  # else set max vert z as vert 2 z
 transform_svtx_test_z_max3_1:
     slt     $s6, $s4, $ra
     beqz    $s6, transform_svtx_test_z_min1_1 # skip to testing min vert z if vert 3 z <= max vert z
     nop
 transform_svtx_z_max3_1:
-    move    $s4, $ra                         # else set max vert z as vert 3 z
+    addu    $s4, $ra, $zero                  # else set max vert z as vert 3 z
 transform_svtx_test_z_min1_1:
     slt     $s6, $fp, $sp
     beqz    $s6, transform_svtx_test_z_min3_1 # skip to test vert 3 z as a min if vert 1 z < vert 2 z
 transform_svtx_z_min1_1:
-    move    $sp, $sp                         # and set min vert z as vert 1 z
+    addu    $sp, $sp, $zero                  # and set min vert z as vert 1 z
 transform_svtx_z_min2_1:
-    move    $sp, $fp                         # else set min vert z as vert 2 z
+    addu    $sp, $fp, $zero                  # else set min vert z as vert 2 z
 transform_svtx_test_z_min3_1:
     slt     $s6, $ra, $sp
     beqz    $s6, transform_svtx_z_mmax_avg_1 # skip to computing avg if vert 3 z >= min vert z
     nop
 transform_svtx_z_min3_1:
-    move    $sp, $ra                         # else set min vert z as vert 3 z
+    addu    $sp, $ra, $zero                  # else set min vert z as vert 3 z
 transform_svtx_z_mmax_avg_1:
     addu    $sp, $s4                         # $sp = min z + max z
     srl     $fp, $sp, 1                      # $fp = (min z + max z) / 2
@@ -1489,8 +1777,8 @@ add_poly_gt3_2:
     sw      $fp, 0($t6)                      # replace entry at min offset with the selected bytes
     lui     $ra, 0x900                       # load len for the POLY_GT3
     or      $sp, $ra                         # or with the replaced entry (thereby forming a link)
-    sw      $sp, 0($t3)                      # store it as the tag for the POLY_G3 prim
-    bgez    $zero, transform_svtx_loop       # loop
+    sw      $sp, 0(prim)                     # store it as the tag for the POLY_GT3 prim
+    bgez    $zero, transform_svtx_continue   # continue with next polygon
     addiu   prim, 0x28                       # add sizeof(POLY_GT3) for next free location in primmem
 create_poly_g3_2:
     swc2    $12, 8(prim)
@@ -1502,7 +1790,7 @@ create_poly_g3_2:
     and     $sp, $t9                         # select the lower 3 bytes (rgb value) of result GTE RGB0
     lui     $ra, 0x3000                      # load primitive code constant for POLY_G3
     or      $sp, $ra                         # or with the RGB values
-    sw      $s3, 4(prim)                     # store primitive code and RGB values for vert 1
+    sw      $sp, 4(prim)                     # store primitive code and RGB values for vert 1
     mfc2    $sp, $17                         # get calculated vert 1 z from transformation
     mfc2    $fp, $18                         # get calculated vert 2 z from transformation
     beqz    $t7, transform_svtx_flag_false_2
@@ -1512,28 +1800,28 @@ transform_svtx_test_z_max1_2:                # vert z values instead of the sum 
     slt     $s6, $sp, $fp
     beqz    $s6, transform_svtx_test_z_max3_2 # skip to test vert 3 z as a max if vert 1 z > vert 2 z
 transform_svtx_z_max1_2:
-    move    $s4, $sp                         # and set max vert z as vert 1 z
+    addu    $s4, $sp, $zero                  # and set max vert z as vert 1 z
 transform_svtx_z_max2_2:
-    move    $s4, $fp                         # else set max vert z as vert 2 z
+    addu    $s4, $fp, $zero                  # else set max vert z as vert 2 z
 transform_svtx_test_z_max3_2:
     slt     $s6, $s4, $ra
     beqz    $s6, transform_svtx_test_z_min1_2 # skip to testing min vert z if vert 3 z <= max vert z
     nop
 transform_svtx_z_max3_2:
-    move    $s4, $ra                         # else set max vert z as vert 3 z
+    addu    $s4, $ra, $zero                  # else set max vert z as vert 3 z
 transform_svtx_test_z_min1_2:
     slt     $s6, $fp, $sp
     beqz    $s6, transform_svtx_test_z_min3_2 # skip to test vert 3 z as a min if vert 1 z < vert 2 z
 transform_svtx_z_min1_2:
-    move    $sp, $sp                         # and set min vert z as vert 1 z
+    addu    $sp, $sp, $zero                  # and set min vert z as vert 1 z
 transform_svtx_z_min2_2:
-    move    $sp, $fp                         # else set min vert z as vert 2 z
+    addu    $sp, $fp, $zero                  # else set min vert z as vert 2 z
 transform_svtx_test_z_min3_2:
     slt     $s6, $ra, $sp
     beqz    $s6, transform_svtx_z_mmax_avg_2 # skip to computing avg if vert 3 z >= min vert z
     nop
 transform_svtx_z_min3_2:
-    move    $sp, $ra                         # else set min vert z as vert 3 z
+    addu    $sp, $ra, $zero                  # else set min vert z as vert 3 z
 transform_svtx_z_mmax_avg_2:
     addu    $sp, $s4                         # $sp = min z + max z
     srl     $fp, $sp, 1                      # $fp = (min z + max z) / 2
@@ -1547,7 +1835,7 @@ transform_svtx_flag_false_2:                 # false case
 transform_svtx_2:
     srl     $sp, 3                           # compute sum over 32 (average over 10.666), multiplied by sizeof(void*); this is an index
     sub     $sp, $t1, $sp                    # get distance from far value offset
-    bgez    $sp,
+    bgez    $sp, add_poly_g3_2
     andi    $sp, 0x1FFC                      # limit to valid offset in the ot (index < 2048)
 add_poly_g3_lim_ot_offset_2:
     move    $sp, $zero
@@ -1557,13 +1845,14 @@ add_poly_g3_2:
     and     $fp, prim, $t9                   # select lower 3 bytes of prim pointer
     sw      $fp, 0($t6)                      # replace entry at min offset with the selected bytes
     or      $sp, $gp                         # or len for POLY_G3 with the replaced entry (thereby forming a link)
-    sw      $sp, 0($t3)                      # store it as the tag for the POLY_G3 prim
+    sw      $sp, 0(prim)                     # store it as the tag for the POLY_G3 prim
     addiu   prim, 0x1C                       # add sizeof(POLY_G3) for next free location in primmem
 transform_svtx_continue:
     addiu   $t5, -1                          # decrement poly count
     bnez    $t5, transform_svtx_loop         # continue looping while poly count > 0
     addiu   $a2, 8                           # also increment to next poly ($a2 += sizeof(tgeo_polygon))
-    lw      $sp, 0x1F800034                  # restore the original $sp
+    lui     $at, 0x1F80
+    lw      $sp, 0x34($at)                   # restore the original $sp
     nop
     lw      $at, arg_18($sp)                 # get argument which is a pointer to prims_tail
     nop
@@ -1622,6 +1911,9 @@ prim = $a3
 verts = $t3
 regions = $s7
 poly_idx = $t5
+cull_mask = $t0
+texinfos = $t4
+i_poly = poly_idx
     ssave
     lw      cull_mask, arg_10($sp)           # get mask value for backface culling
     lw      $t1, arg_14($sp)                 # get far value argument
@@ -1636,7 +1928,7 @@ poly_idx = $t5
 # deselect the overflowing bits after such a shift.)
     li      $at, 0x1F8000E0
     sw      $fp, 0xC($at)                    # preserve shamt argument $fp in scratch
-    li      $ra, 0xFF
+    ori     $ra, $zero, 0xFF
     srlv    $fp, $ra, $fp                    # $fp = 0xFF >> shamt
     sll     $ra, $fp, 8
     or      $fp, $ra, $fp                    # $fp = ((0xFF >> shamt) << 8) | (0xFF >> shamt)
@@ -1652,7 +1944,7 @@ poly_idx = $t5
 # ------------------------------- #
     sll     $t1, 2                           # multiply far value as an index by sizeof(void*) to convert to an ot offset
     li      $t9, 0xFFFFFF                    # load mask for selecting lower 3 bytes
-    li      $t8, 0x60  # '`'                 # load mask for selecting semi-trans mode
+    ori     $t8, $zero, 0x60  # '`'          # load mask for selecting semi-trans mode
     lui     $gp, 0x600                       # load len for POLY_G3
     lw      $at, 8($a0)                      # $at = frame->x
     lw      $v0, 0xC($a0)                    # $v0 = frame->y
@@ -1668,11 +1960,10 @@ prim = $a3                                   # but the 'poly' pointer itself is 
     lw      prim, 0($t2)                     # get pointer to a new prim
 transform_cvtx_loop:
 # --- RGteTransformSvtx diff --- #
-    move    $t7, 0                           # reset ot offset adjust
+    addu    $t7, $zero, $zero                # reset ot offset adjust
 # ------------------------------ #
     lw      $sp, 0(poly)                     # get cur poly word 1
     lw      $fp, 4(poly)                     # get cur poly word 2
-    nop
     andi    $ra, $sp, 0xFFFF                 # get offset of vert 1 from lower hword of cur poly word 1
     addu    $s0, verts, $ra                  # get pointer to vert 1
     srl     $ra, $sp, 16                     # get offset of vert 2 from upper hword of cur poly word 1
@@ -1680,7 +1971,6 @@ transform_cvtx_loop:
     andi    $ra, $fp, 0xFFFF                 # get offset of vert 3 from lower hword of cur poly word 2
     addu    $s2, $t3, $ra                    # get pointer to vert 3
     srl     $ra, $fp, 16                     # get flag and texinfo offset from upper hword of cur poly word 2
-    andi    $t2, $ra, 0x8000                 # select is_flat_shaded bit
     andi    $ra, 0x7FFF                      # select texinfo offset
     sll     $ra, 2                           # multiply texinfo offset by 4, as it is stored / 4
     addu    $t6, texinfos, $ra               # get a pointer to the texinfo
@@ -1749,7 +2039,7 @@ transform_cvtx_loop:
 transform_cvtx_test_backface_cull_mode:
     srl     $s6, $a0, 24                     # shift down upper byte of texinfo word 1
     andi    $sp, $s6, 0x10                   # select the 'backface culling mode' flag bit
-    bnez    $sp, transform_cvtx_skip_backface_cull_mode_1 # if set then goto do backface culling mode 1
+    bnez    $sp, transform_cvtx_backface_cull_mode_1 # if set then goto do backface culling mode 1
     nop
 transform_cvtx_backface_cull_mode_0:         # else do backface culling mode 0
     cop2    0x1400006                        # do GTE normal clipping
@@ -1770,17 +2060,17 @@ transform_cvtx:
 transform_cvtx_test_t1_lt128:                # map and interpolate with vert t1 value: 0 to 127 => 127 to 0, 128 to 255 => 0 to 127
     andi    $sp, $a0, 0xFF                   # get t1 value from texinfo word 1
     sltiu   $fp, $sp, 128
-    beqz    $fp, transform_cvtx_unk_gteq128
+    beqz    $fp, transform_cvtx_t1_gteq128
     nop
 transform_cvtx_t1_lt128:
     ctc2    $zero, $21
     ctc2    $zero, $22
     ctc2    $zero, $23                       # set GTE far color to (0,0,0)
-    li      $fp, 127
-    bgez    $zero, loc_80034D50
+    ori     $fp, $zero, 127
+    bgez    $zero, transform_cvtx_t1
     subu    $sp, $fp, $sp                    # $sp = 127 - $sp
 transform_cvtx_t1_gteq128:
-    li      $fp, 0xFF0
+    ori     $fp, $zero, 0xFF0
     ctc2    $fp, $21
     ctc2    $fp, $22
     ctc2    $fp, $23                         # set GTE far color to (0xFF0,0xFF0,0xFF0)
@@ -1819,11 +2109,11 @@ transform_cvtx_t2_lt128:                     # else
     ctc2    $zero, $21
     ctc2    $zero, $22
     ctc2    $zero, $23                       # set GTE far color to (0,0,0)
-    li      $fp, 127
+    ori     $fp, $zero, 127
     bgez    $zero, transform_cvtx_t2         # skip over >= 128 case
     subu    $sp, $fp, $sp                    # $sp = 127 - $sp
 transform_cvtx_t2_gteq128:
-    li      $fp, 0xFF0
+    ori     $fp, $zero, 0xFF0
     ctc2    $fp, $21
     ctc2    $fp, $22
     ctc2    $fp, $23                         # set GTE far color to (0xFF0,0xFF0,0xFF0)
@@ -1872,11 +2162,11 @@ transform_cvtx_t3_lt128:                     # else
     ctc2    $zero, $21
     ctc2    $zero, $22
     ctc2    $zero, $23                       # set GTE far color to (0,0,0)
-    li      $fp, 127
+    ori     $fp, $zero, 127
     bgez    $zero, transform_cvtx_t3         # skip over >= 128 case
     subu    $sp, $fp, $sp                    # $sp = 127 - $sp
 transform_cvtx_t3_gteq128:
-    li      $fp, 0xFF0
+    ori     $fp, $zero, 0xFF0
     ctc2    $fp, $21
     ctc2    $fp, $22
     ctc2    $fp, $23                         # set GTE far color to (0xFF0,0xFF0,0xFF0)
@@ -1904,7 +2194,7 @@ transform_cvtx_t3:
 # ------------------------------ #
 transform_cvtx_test_textured:
     andi    $sp, $s6, 0x80                   # test bit 32 of texinfo word 1 (is_textured)
-    beqz    $sp, transform_cvtx_nontextured  # if not set then goto non-textured poly case
+    beqz    $sp, create_poly_g3_8            # if not set then goto non-textured poly case
     nop
 transform_cvtx_textured:
 create_poly_gt3_8:
@@ -1918,10 +2208,10 @@ create_poly_gt3_test_shamt:
     nop
     beqz    $fp, create_poly_gt3_9           # skip nonzero case if shamt is zero
 create_poly_gt3_shamt_neq0:
-    srlv    $s3, $fp                         # shift result b1 | g1 | r1 value right by shamt
-    srlv    $s4, $fp                         # shift result b2 | g2 | r2 value right by shamt
+    srlv    $s3, $s3, $fp                    # shift result b1 | g1 | r1 value right by shamt
+    srlv    $s4, $s4, $fp                    # shift result b2 | g2 | r2 value right by shamt
     lw      $sp, 4($sp)                      # restore mask argument from scratch
-    srlv    $s5, $fp                         # shift result b3 | g3 | r3 value right by shamt
+    srlv    $s5, $s5, $fp                    # shift result b3 | g3 | r3 value right by shamt
     and     $s3, $sp
     and     $s4, $sp
     and     $s5, $sp                         # apply mask to each shifted result
@@ -1964,7 +2254,7 @@ create_poly_gt3_10:
     sll     $ra, $fp, 8                      # shift y_offs to upper byte of lower halfword
     srl     $fp, $s0, 10
     andi    $fp, 0xF8                        # get bits 14-18 from texinfo word 3 (offs_x) as bits 4-8
-    srlv    $fp, $s2                         # divide by 2^(color_mode) (as the value is stored * 2^(color_mode))
+    srlv    $fp, $fp, $s2                    # divide by 2^(color_mode) (as the value is stored * 2^(color_mode))
     or      $s2, $fp, $ra                    # or with the value with y_offs in upper byte
     srl     $fp, $s3, 16                     # shift down xy value for the second region point
     addu    $fp, $s2                         # add it to the or'ed x_offs/y_offs value (this produces uv for vert 2)
@@ -2003,8 +2293,8 @@ add_poly_gt3_8:
     sw      $fp, 0($t6)                      # replace entry at min offset with the selected bytes
     lui     $ra, 0x900                       # load len for the POLY_GT3
     or      $sp, $ra                         # or with the replaced entry (thereby forming a link)
-    sw      $sp, 0($t3)                      # store it as the tag for the POLY_G3 prim
-    bgez    $zero, transform_cvtx_loop       # loop
+    sw      $sp, 0(prim)                     # store it as the tag for the POLY_GT3 prim
+    bgez    $zero, transform_cvtx_continue   # continue with next polygon
     addiu   prim, 0x28                       # add sizeof(POLY_GT3) for next free location in primmem
 create_poly_g3_8:
     swc2    $12, 8(prim)
@@ -2017,36 +2307,34 @@ create_poly_g3_test_shamt:
     nop
     beqz    $fp, create_poly_g3_9            # skip nonzero case if shamt is zero
 create_poly_g3_shamt_neq0:
-    srlv    $s3, $fp                         # shift result r3 | r2 | r1 value right by shamt
-    srlv    $s4, $fp                         # shift result g3 | g2 | g1 value right by shamt
+    srlv    $s3, $s3, $fp                    # shift result r3 | r2 | r1 value right by shamt
+    srlv    $s4, $s4, $fp                    # shift result g3 | g2 | g1 value right by shamt
     lw      $sp, 4($sp)                      # restore mask argument from scratch
-    srlv    $s5, $fp                         # shift result b3 | b2 | b1 value right by shamt
+    srlv    $s5, $s5, $fp                    # shift result b3 | b2 | b1 value right by shamt
     and     $s3, $sp
     and     $s4, $sp
     and     $s5, $sp                         # apply mask to each shifted result
 # ------------------------------ #
 create_poly_g3_9:
+    lui     $ra, 0x3000                      # load primitive code constant for POLY_G3
+    or      $s3, $ra
     sw      $s3, 4(prim)                     # store primitive code and RGB values for vert 1
     sw      $s4, 0xC(prim)                   # store result RGB1 as rgb value for vert 2 in the prim
     sw      $s5, 0x14(prim)                  # store result RGB2 as rgb value for vert 3 in the prim
-    and     $sp, $t9                         # select the lower 3 bytes (rgb value) of result GTE RGB0
-    lui     $ra, 0x3000                      # load primitive code constant for POLY_G3
-    or      $sp, $ra                         # or with the RGB values
     mfc2    $sp, $17                         # get calculated vert 1 z from transformation
     mfc2    $fp, $18                         # get calculated vert 2 z from transformation
     mfc2    $ra, $19                         # get calculated vert 3 z from transformation
     addu    $sp, $fp
     addu    $sp, $ra                         # compute sum of transformed vert zs
 add_poly_g3_8:
-    srl     $sp, 5                           # compute sum over 32 (average over 10.666); this is an index
-    sll     $sp, 2                           # multiply by sizeof(void*)
+    srl     $sp, 3                           # compute sum over 32, as a byte offset
 # --- RGteTransformSvtx diff --- #
     add     $sp, $t7                         # add value of ot offset adjust (set for bf culling mode 1)
 # ------------------------------ #
     sub     $sp, $t1, $sp                    # get distance from far value offset
     bgez    $sp, add_poly_g3_9
     andi    $sp, 0x1FFC                      # limit to valid offset in the ot (index < 2048)
-add_poly_g3_lim_ot_offset_4:
+add_poly_g3_lim_ot_offset_cvtx:
     move    $sp, $zero
 add_poly_g3_9:
     addu    $t6, $a1, $sp                    # get pointer to ot entry at that offset
@@ -2054,7 +2342,7 @@ add_poly_g3_9:
     and     $fp, prim, $t9                   # select lower 3 bytes of prim pointer
     sw      $fp, 0($t6)                      # replace entry at min offset with the selected bytes
     or      $sp, $gp                         # or len for POLY_G3 with the replaced entry (thereby forming a link)
-    sw      $sp, 0($t3)                      # store it as the tag for the POLY_G3 prim
+    sw      $sp, 0(prim)                     # store it as the tag for the POLY_G3 prim
     addiu   prim, 0x1C                       # add sizeof(POLY_G3) for next free location in primmem
 transform_cvtx_continue:
     addiu   $t5, -1                          # decrement poly count
@@ -2069,7 +2357,8 @@ transform_cvtx_continue:
     ctc2    $fp, $22
     ctc2    $ra, $23                         # restore the previous GTE far color
 # ------------------------------ #
-    lw      $sp, 0x1F800034                  # restore the original $sp
+    lui     $at, 0x1F80
+    lw      $sp, 0x34($at)                   # restore the original $sp
     nop
     lw      $at, arg_18($sp)                 # get argument which is a pointer to prims_tail
     nop
@@ -2087,13 +2376,13 @@ transform_cvtx_backface_cull_mode_1:         # do backface culling mode 1
     xor     $sp, cull_mask
     bltz    $sp, transform_cvtx_bc1_shift_ot_offset # or if value ^ cull_mask is < 0
     nop
-    bgez    $zero, cvtx_transform            # else go to transform
+    bgez    $zero, transform_cvtx            # else go to transform
     nop
 transform_cvtx_bc1_shift_ot_offset:
     li      $sp, 0xFFFFFFDF
     and     $s6, $sp                         # clear semi-transparency mode bit 1
     bgez    $zero, transform_cvtx            # goto transform
-    li      $t7, 0x30                        # set offset to move (eventual) prim forward in the ot, by 12 entries
+    ori     $t7, $zero, 0x30                 # set offset to move (eventual) prim forward in the ot, by 12 entries
     nop
 # ------------------------------ #
 
@@ -2111,7 +2400,8 @@ transform_cvtx_bc1_shift_ot_offset:
 # scratch[0x54] (out) = xy extents p2.y
 #
 RGteProjectBound:
-    sw      $ra, 0x1F800000                  # save return address in scratch
+    lui     $at, 0x1F80
+    sw      $ra, 0($at)                      # save return address in scratch
     lw      $t2, 0($a2)
     lw      $t3, 4($a2)
     lw      $t4, 8($a2)                      # $t2-$t4 = trans
@@ -2213,7 +2503,8 @@ RGteProjectBound:
     sw      $a2, 4($at)
     sw      $a1, 8($at)
     sw      $a3, 0xC($at)                    # store the extents in scratch memory
-    lw      $ra, 0x1F800000                  # restore return address from scratch
+    lui     $at, 0x1F80
+    lw      $ra, 0($at)                      # restore return address from scratch
     move    $v0, $zero                       # return 0
     jr      $ra
     nop
@@ -2233,25 +2524,25 @@ sub_80035370:
     sll     $t1, $at, 16
     sra     $t1, 16                          # extract v1.x; shift up the sign bit
     slt     $t0, $t1, $a0                    # minimize with respect to a0
-    beqz    $t0, loc_80035370_max_x1         # ...
+    beqz    $t0, sub_80035370_max_x1         # ...
     slt     $t0, $a1, $t1                    # start maximizing with respect to a1
 sub_80035370_minl_x1:
-    move    $a0, $t1                         # if (v1.x < x_min) { x_min = v1.x; }
+    or    $a0, $zero, $t1                    # if (v1.x < x_min) { x_min = v1.x; }
 sub_80035370_max_x1:
     beqz    $t0, sub_80035370_min_y1
     sra     $t0, $at, 16                     # extract v1.y
 sub_80035370_maxl_x1:
-    move    $a1, $t1                         # if (v1.x > x_max) { x_max = v1.x; }
+    or    $a1, $zero, $t1                    # if (v1.x > x_max) { x_max = v1.x; }
 sub_80035370_min_y1:
     slt     $t1, $t0, $a2
     beqz    $t1, sub_80035370_max_y1
     slt     $t1, $a3, $t0
 sub_80035370_minl_y1:
-    move    $a2, $t0                         # if (v1.y < y_min) { y_min = v1.y; }
+    or    $a2, $zero, $t0                    # if (v1.y < y_min) { y_min = v1.y; }
 sub_80035370_max_y1:
     beqz    $t1, sub_800353B0
     nop
-    move    $a3, $t0                         # if (v1.y > y_max) { y_max = v1.y; }
+    or    $a3, $zero, $t0                    # if (v1.y > y_max) { y_max = v1.y; }
     # continues into the following function for the remaining 2 points...
 
 #
@@ -2272,22 +2563,22 @@ sub_800353B0:
     beqz    $t0, sub_800353B0_max_x2         # ...
     slt     $t0, $a1, $t1                    # start maximizing with respect to a1
 sub_800353B0_minl_x2:
-    move    $a0, $t1                         # if (v2.x < x_min) { x_min = v2.x; }
+    or    $a0, $zero, $t1                    # if (v2.x < x_min) { x_min = v2.x; }
 sub_800353B0_max_x2:
     beqz    $t0, sub_800353B0_min_y2
     sra     $t0, $v0, 16                     # extract v2.y
 sub_800353B0_maxl_x2:
-    move    $a1, $t1                         # if (v2.x > x_max) { x_max = v2.x; }
+    or    $a1, $zero, $t1                    # if (v2.x > x_max) { x_max = v2.x; }
 sub_800353B0_min_y2:
     slt     $t1, $t0, $a2
     beqz    $t1, sub_800353B0_max_y2
     slt     $t1, $a3, $t0
 sub_800353B0_minl_y2:
-    move    $a2, $t0                         # if (v2.y < y_min) { y_min = v2.y; }
+    or    $a2, $zero, $t0                    # if (v2.y < y_min) { y_min = v2.y; }
 sub_800353B0_max_y2:
     beqz    $t1, sub_800353B0_min_x3
     nop
-    move    $a3, $t0                         # if (v2.y > y_max) { y_max = v2.y; }
+    or    $a3, $zero, $t0                    # if (v2.y > y_max) { y_max = v2.y; }
 sub_800353B0_min_x3:
     sll     $t1, $v1, 16
     sra     $t1, 16                          # extract v3.x; shift up the sign bit
@@ -2295,22 +2586,22 @@ sub_800353B0_min_x3:
     beqz    $t0, sub_800353B0_max_x3         # ...
     slt     $t0, $a1, $t1                    # start maximizing with respect to a1
 sub_800353B0_minl_x3:
-    move    $a0, $t1                         # if (v3.x < x_min) { x_min = v3.x; }
+    or    $a0, $zero, $t1                    # if (v3.x < x_min) { x_min = v3.x; }
 sub_800353B0_max_x3:
     beqz    $t0, sub_800353B0_min_y3
     sra     $t0, $v1, 16                     # extract v3.y
 sub_800353B0_maxl_x3:
-    move    $a1, $t1                         # if (v3.x > x_max) { x_max = v3.x; }
+    or    $a1, $zero, $t1                    # if (v3.x > x_max) { x_max = v3.x; }
 sub_800353B0_min_y3:
     slt     $t1, $t0, $a2
     beqz    $t1, sub_800353B0_max_y3
     slt     $t1, $a3, $t0
 sub_800353B0_minl_y3:
-    move    $a2, $t0                         # if (v3.y < y_min) { y_min = v3.y; }
+    or    $a2, $zero, $t0                    # if (v3.y < y_min) { y_min = v3.y; }
 sub_800353B0_max_y3:
     beqz    $t1, sub_800353B0_ret
     nop
-    move    $a3, $t0                         # if (v3.y > y_max) { y_max = v3.y; }
+    or    $a3, $zero, $t0                    # if (v3.y > y_max) { y_max = v3.y; }
 sub_800353B0_ret:
     jr      $ra
     nop
@@ -2385,7 +2676,7 @@ tmp3 = $ra
     li      $sp, 0x1F8000E0
     sw      $a3, arg_0($sp)                  # save texture anim phase in scratch memory
     li      $gp, 0xFFFFFF                    # load mask for selecting lower 3 bytes
-    li      $t7, 0x60                        # load mask for selecting semi-trans bits from first word of texinfos
+    ori     $t7, $zero, 0x60                 # load mask for selecting semi-trans bits from first word of texinfos
     li      scratch_worlds, 0x1F800100
     lw      i_poly_id, 0(poly_ids)           # get poly id count; start poly id iterator at end of poly id list
     addiu   p_poly_id, poly_ids, 2
@@ -2395,14 +2686,14 @@ tmp3 = $ra
     lui     $a0, 0x200                       # load code bits for semi-trans primitives
     lhu     $at, 0(p_poly_id)                # get poly id
     sll     $a2, 2                           # multiply far value by sizeof(void*); it will be used as an ot offset
-    li      min_ot_offset, 0x1FFC            # initialize with max ot offset
+    ori     min_ot_offset, $zero, 0x1FFC     # initialize with max ot offset
 transform_worlds_loop_1:
     addiu   p_poly_id, -2                    # decrement poly id iterator (pointer-based)
     srl     tmp2, $at, 12                    # shift down world index bits
-    beq     tmp2, world_idx, loc_80035510    # skip loading world if already loaded (same world idx)
+    beq     tmp2, world_idx, transform_poly_1 # skip loading world if already loaded (same world idx)
     andi    $at, 0xFFF                       # clear world index bits (poly_idx = poly_id & 0xFFF)
 load_world_1:
-    move    world_idx, tmp2                  # save world index for above check in next iteration
+    addu    world_idx, tmp2, $zero           # save world index for above check in next iteration
     sll     tmp3, world_idx, 6               # world_idx * sizeof(gfx_world)
     addu    $v0, tmp3, scratch_worlds        # get pointer to the world
     lw      tmp1, 4($v0)                     # get world trans x
@@ -2506,7 +2797,7 @@ create_poly_gt3_animtex_1:                   # else the value is the 'animation 
     li      $fp, 0x1F8000E0
     lw      $fp, 0($fp)                      # restore the saved anim_counter argument
     andi    $sp, 7                           # select bits 6-8 from the or'ed values above (anim_period)
-    srlv    $fp, $sp                         # shift the saved anim_counter value right by this amount
+    srlv    $fp, $fp, $sp                    # shift the saved anim_counter value right by this amount
     srl     $sp, $v0, 12
     andi    $sp, 0x1F                        # select bits 1-5 from the or'ed values above (anim_phase)
     addu    $sp, $fp, $sp                    # add as an offset to the shifted anim_counter value
@@ -2541,7 +2832,7 @@ create_poly_gt3_3:
     sll     $ra, $fp, 8                      # shift y_offs to upper byte of lower halfword
     srl     $fp, $s3, 10
     andi    $fp, 0xF8                        # get bits 14-18 from texinfo word 2 (offs_x) as bits 4-8
-    srlv    $fp, $s5                         # divide by 2^(color_mode) (as the value is stored * 2^(color_mode))
+    srlv    $fp, $fp, $s5                    # divide by 2^(color_mode) (as the value is stored * 2^(color_mode))
     or      $s5, $fp, $ra                    # or with the value with y_offs in upper byte
     srl     $fp, $s0, 16                     # shift down xy value for the second region point
     addu    $fp, $s5                         # add it to the or'ed x_offs/y_offs value (this produces uv for vert 2)
@@ -2576,11 +2867,11 @@ create_poly_gt3_3:
     beqz    $fp, add_poly_gt3_1              # skip below 2 blocks if no less than the min ot offset seen thus far
     addu    $t6, $a1, min_ot_offset          # get pointer to ot entry at minimum offset
 add_poly_gt3_minl_1:
-    move    min_ot_offset, $sp               # record as new minimum ot offset
+    addu    min_ot_offset, $sp, $zero        # record as new minimum ot offset
     bgez    min_ot_offset, add_poly_gt3_1    # skip limiting to 0 if already greater than or equal to
     addu    $t6, $a1, min_ot_offset          # get pointer to ot entry at new minimum offset
 add_poly_gt3_lim_ot_offset_1:
-    move    min_ot_offset, $zero             # limit to 0
+    addu    min_ot_offset, $zero, $zero      # limit to 0
     addu    $t6, $a1, min_ot_offset          # get pointer to ot entry at limited minimum offset
 add_poly_gt3_1:
     lw      $sp, 0($t6)                      # get ot entry currently at min offset
@@ -2614,32 +2905,35 @@ create_poly_g3_1:
     beqz    $fp, add_poly_g3_1               # skip below 2 blocks if no less than the min ot offset seen thus far
     addu    $t6, $a1, min_ot_offset          # get pointer to ot entry at minimum offset
 add_poly_g3_minl_1:
-    move    min_ot_offset, $sp               # record as new minimum ot offset
+    addu    min_ot_offset, $sp, $zero        # record as new minimum ot offset
     bgez    min_ot_offset, add_poly_g3_1     # skip limiting to 0 if already greater than or equal to
     addu    $t6, $a1, min_ot_offset          # get pointer to ot entry at new minimum offset
 add_poly_g3_lim_ot_offset_1:
-    move    min_ot_offset, $zero             # limit to 0
+    addu    min_ot_offset, $zero, $zero      # limit to 0
     addu    $t6, $a1, min_ot_offset          # get pointer to ot entry at limited minimum offset
 add_poly_g3_1:
     lw      $sp, 0($t6)                      # get ot entry currently at min offset
     and     $fp, prim, $gp                   # select lower 3 bytes of prim pointer
     sw      $fp, 0($t6)                      # replace entry at min offset with the selected bytes
-    lui     $ra, 0x600                       # load len for the POLY_G3
-    or      $sp, $ra                         # or with the replaced entry (thereby forming a link)
+    lui     $fp, 0x600                       # load len for the POLY_G3
+    or      $sp, $fp                         # or with the replaced entry (thereby forming a link)
     sw      $sp, 0($t3)                      # store it as the tag for the POLY_G3 prim
     addiu   prim, 0x1C                       # add sizeof(POLY_G3) for next free location in primmem
 transform_worlds_loop_test_1:
     addiu   i_poly_id, -1                    # decrement poly_id iterator (index-based)
-    bnez    i_poly_id transform_worlds_loop_1 # continue while nonzero
+    bnez    i_poly_id, transform_worlds_loop_1 # continue while nonzero
     lhu     $at, 0(p_poly_id)                # get the next poly id
     nop
 transform_worlds_end_1:
-    lw      $sp, 0x1F800034
+    lui     $at, 0x1F80
+    lw      $sp, 0x34($at)
     nop
     lw      $at, arg_10($sp)
     nop
     sw      prim, 0($at)                     # store the new prims_tail
     sload
+    jr      $ra
+    nop
 
 #
 # translate, rotate, and perspective transform polys of the worlds in scratch memory
@@ -2677,7 +2971,7 @@ tmp3 = $ra
     li      $sp, 0x1F8000E0
     sw      $a3, arg_0($sp)
     li      $gp, 0xFFFFFF                    # load mask for selecting lower 3 bytes
-    li      $t7, 0x60
+    ori     $t7, $zero, 0x60
     li      scratch_worlds, 0x1F800100
     lw      i_poly_id, 0(poly_ids)           # get poly id count; start poly id iterator at end of poly id list
     addiu   p_poly_id, poly_ids, 2
@@ -2686,14 +2980,14 @@ tmp3 = $ra
     li      world_idx, 0xFFFF
     lhu     $at, 0(p_poly_id)                # get poly id
     sll     $a2, 2                           # multiply far value by sizeof(void*); it will be used as an ot offset
-    li      min_ot_offset, 0x1FFC            # initialize with max ot offset
+    ori     min_ot_offset, $zero, 0x1FFC     # initialize with max ot offset
 transform_worlds_loop_2:
     addiu   p_poly_id, -2                    # decrement poly id iterator (pointer-based)
     srl     tmp2, $at, 12                    # shift down world index bits
-    beq     tmp2, world_idx, loc_80035510    # skip loading world if already loaded (same world idx)
+    beq     tmp2, world_idx, transform_poly_2 # skip loading world if already loaded (same world idx)
     andi    $at, 0xFFF                       # clear world index bits (poly_idx = poly_id & 0xFFF)
 load_world_2:
-    move    world_idx, tmp2                  # save world index for above check in next iteration
+    addu    world_idx, tmp2, $zero           # save world index for above check in next iteration
     sll     tmp3, world_idx, 6               # world_idx * sizeof(gfx_world)
     addu    $v0, tmp3, scratch_worlds        # get pointer to the world
     lw      tmp1, 4($v0)                     # get world trans x
@@ -2772,9 +3066,9 @@ transform_poly_2:
     lui     $s2, 0x3400                      # load code constant for POLY_GT3 primitives
     srl     $t1, 24
     andi    $sp, $t1, 0x80                   # get is_textured flag from texinfo word 1
-    beqz    $sp, create_poly_g3_2            # goto create gouraud shaded poly if non-textured
-create_poly_gt3_4:
-    and     $s3, $gp                         # select rgb value for vert 1 from lower 3 bytes of first word
+    beqz    $sp, create_poly_g3_world_2      # goto create gouraud shaded poly if non-textured
+    nop
+create_poly_gt3_world_4:
     swc2    $12, 8(prim)
     swc2    $13, 0x14(prim)
     swc2    $14, 0x20(prim)                  # store transformed yx values for each vertex in a new POLY_GT3 primitive
@@ -2785,7 +3079,7 @@ create_poly_gt3_rgb1_1:
     beqz    $fp, create_poly_gt3_rgb2_1      # skip rgb interp for transformed vert 1 if z <= the passed far value
 create_poly_gt3_rgb1_2:
     subu    $fp, $sp, $a3                    # calc z dist of transformed vert 1 from passed far value
-    sllv    $fp, $a0                         # shift left by z dist shamt
+    sllv    $fp, $fp, $a0                    # shift left by z dist shamt
     mtc2    $fp, $8                          # set GTE IR0 to the shifted value
     nop                                      # (IR0 is the t value used for interpolation)
     cop2    0x780010                         # interpolate between RGB and the far color
@@ -2797,10 +3091,10 @@ create_poly_gt3_rgb2_1:                      # repeat for vert 2...
     addu    $s1, $sp, $ra                    # get sum of transformed vert 1 z and transofmred vert 2 z
     mtc2    $s4, $6                          # set GTE RGB to vert 2 rgb value
     slt     $fp, $a3, $ra
-    beqz    $fp, create_poly_gt3_rgb2_2      # skip rgb interp for transformed vert 2 if z >= the passed far value
+    beqz    $fp, create_poly_gt3_rgb3_1      # skip rgb interp for transformed vert 2 if z >= the passed far value
 create_poly_gt3_rgb2_2:
     subu    $fp, $ra, $a3                    # calc z dist of transformed vert 2 from passed far value
-    sllv    $fp, $a0                         # shift left by z dist shamt
+    sllv    $fp, $fp, $a0                    # shift left by z dist shamt
     mtc2    $fp, $8                          # set GTE IR0 to the shifted value
     nop
     cop2    0x780010                         # interpolate between RGB and the far color
@@ -2812,10 +3106,10 @@ create_poly_gt3_rgb3_1:                      # repeat for vert 3...
     addu    $s1, $sp                         # get sum of z values for transformed vert 1, vert 2, and vert 3
     mtc2    $s5, $6
     slt     $fp, $a3, $sp
-    beqz    $fp, loc_80035B1C
+    beqz    $fp, create_poly_gt3_st_2
 create_poly_gt3_rgb3_2:
     subu    $fp, $sp, $a3
-    sllv    $fp, $a0
+    sllv    $fp, $fp, $a0
     mtc2    $fp, $8
     nop
     cop2    0x780010
@@ -2823,21 +3117,25 @@ create_poly_gt3_rgb3_2:
     mfc2    $s5, $22                         # get the interpolated rgb value
 create_poly_gt3_st_2:
     srl     $s1, 5                           # compute sum of z values over 32 (average over 10.666); this is an index
-    srl     $s1, 2                           # multiply by sizeof(void*)
+    sll     $s1, 2                           # multiply by sizeof(void*)
+    and     $s3, $gp
     and     $fp, $t1, $t7                    # select semi-transparency bits from texinfo word 1
-    beq     $fp, $t7, create_poly_gt3_5      # skip setting code bits for a semi-trans primitive if semi-trans bits == 3
+    beq     $fp, $t7, create_poly_gt3_world_5 # skip setting code bits for a semi-trans primitive if semi-trans bits == 3
 create_poly_gt3_steq3_2:
     or      $s3, $s2                         # or the primitive code constant (with RGB values)
 create_poly_gt3_stlt3_2:
     lui     $fp, 0x200                       # load code bits for semi-trans primitives
     or      $s3, $fp                         # set code bits for a semi-trans primitive if semi-trans bits < 3
-create_poly_gt3_5:
+create_poly_gt3_world_5:
     sw      $s3, 4($t3)                      # store primitive code and RGB values for vert 1
     sw      $s4, 0x10($t3)                   # store RGB values for vert 2
     sw      $s5, 0x1C($t3)                   # store RGB values for vert 3
     srl     $ra, $v0, 15                     # select bits 18-20 from the or'ed values above (bits 6-8 from the first word
     andi    $ra, 0x1C                        # of the poly data, index of resolved tpage), as a multiple of sizeof(uint32_t)
-    addu    $at, $ra, tpages                 # get pointer to resolved tpage
+    sll     $sp, world_idx, 6
+    addu    $sp, scratch_worlds
+    addiu   $sp, 0x20
+    addu    $at, $ra, $sp                    # get pointer to resolved tpage
     andi    $ra, $v0, 0x1E                   # select bits 2-5 (?) from the or'ed values above (bits 2-5 from the second word)
     beqz    $ra, create_poly_gt3_6           # if zero then skip adding offsets for an animated texture
 create_poly_gt3_animtex_2:                   # else the value is the 'animation frame index mask'
@@ -2845,7 +3143,7 @@ create_poly_gt3_animtex_2:                   # else the value is the 'animation 
     li      $fp, 0x1F8000E0
     lw      $fp, 0($fp)                      # restore the saved anim_counter argument
     andi    $sp, 7                           # select bits 6-8 from the or'ed values above (anim_period)
-    srlv    $fp, $sp                         # shift the saved anim_counter value right by this amount
+    srlv    $fp, $fp, $sp                    # shift the saved anim_counter value right by this amount
     srl     $sp, $v0, 12
     andi    $sp, 0x1F                        # select bits 1-5 from the or'ed values above (anim_phase)
     addu    $sp, $fp, $sp                    # add as an offset to the shifted anim_counter value
@@ -2880,7 +3178,7 @@ create_poly_gt3_6:
     sll     $ra, $fp, 8                      # shift y_offs to upper byte of lower halfword
     srl     $fp, $s3, 10
     andi    $fp, 0xF8                        # get bits 14-18 from texinfo word 2 (offs_x) as bits 4-8 (the value is stored / 8)
-    srlv    $fp, $s5                         # divide by 2^(color_mode) (as the value is stored * 2^(color_mode))
+    srlv    $fp, $fp, $s5                    # divide by 2^(color_mode) (as the value is stored * 2^(color_mode))
     or      $s5, $fp, $ra                    # or with the value with y_offs in upper byte
     srl     $fp, $s0, 16                     # shift down xy value for the second region point
     addu    $fp, $s5                         # add it to the or'ed x_offs/y_offs value (this produces uv for vert 2)
@@ -2905,16 +3203,16 @@ create_poly_gt3_6:
     sub     $sp, $a2, $s1                    # get distance of z value average/ot offset from far value offset
     andi    $sp, 0x1FFC                      # limit to valid offset in the ot (index < 2048)
     slt     $fp, $sp, min_ot_offset
-    beqz    $fp, add_poly_gt3_1              # skip below 2 blocks if no less than the min ot offset seen thus far
+    beqz    $fp, add_poly_gt3_world_2        # skip below 2 blocks if no less than the min ot offset seen thus far
     addu    $t6, $a1, min_ot_offset          # get pointer to ot entry at minimum offset
 add_poly_gt3_minl_2:
-    move    min_ot_offset, $sp               # record as new minimum ot offset
-    bgez    min_ot_offset, add_poly_gt3_2    # skip limiting to 0 if already greater than or equal to
+    addu    min_ot_offset, $sp, $zero        # record as new minimum ot offset
+    bgez    min_ot_offset, add_poly_gt3_world_2 # skip limiting to 0 if already greater than or equal to
     addu    $t6, $a1, min_ot_offset          # get pointer to ot entry at new minimum offset
 add_poly_gt3_lim_ot_offset_2:
-    move    min_ot_offset, $zero             # limit to 0
+    addu    min_ot_offset, $zero, $zero      # limit to 0
     addu    $t6, $a1, min_ot_offset          # get pointer to ot entry at limited minimum offset
-add_poly_gt3_2:
+add_poly_gt3_world_2:
     lw      $sp, 0($t6)                      # get ot entry currently at min offset
     and     $fp, prim, $gp                   # select lower 3 bytes of prim pointer
     sw      $fp, 0($t6)                      # replace entry at min offset with the selected bytes
@@ -2924,7 +3222,7 @@ add_poly_gt3_2:
     addiu   prim, 0x28  # '('                # add sizeof(POLY_GT3) for next free location in primmem
     bgez    $zero, transform_worlds_loop_test_2 # loop
     nop
-create_poly_g3_2:
+create_poly_g3_world_2:
     swc2    $12, 8($t3)
     swc2    $13, 0x10($t3)
     swc2    $14, 0x18($t3)                   # store transformed yx values for each vertex in a new POLY_G3 primitive
@@ -2935,7 +3233,7 @@ create_poly_g3_rgb1_1:
     beqz    $fp, create_poly_g3_rgb2_1       # skip rgb interp for transformed vert 1 if z >= the passed far value
 create_poly_g3_rgb1_2:
     subu    $fp, $sp, $a3                    # calc z dist of transformed vert 1 from passed far value
-    sllv    $fp, $a0                         # shift left by z dist shamt
+    sllv    $fp, $fp, $a0                    # shift left by z dist shamt
     mtc2    $fp, $8                          # set GTE IR0 to the shifted value
     nop                                      # (IR0 is the t value used for interpolation)
     cop2    0x780010                         # interpolate between RGB and the far color
@@ -2947,10 +3245,10 @@ create_poly_g3_rgb2_1:                       # repeat for vert 2...
     addu    $s1, $sp, $ra                    # get sum of transformed vert 1 z and transofmred vert 2 z
     mtc2    $s4, $6                          # set GTE RGB to vert 2 rgb value
     slt     $fp, $a3, $ra
-    beqz    $fp, create_poly_g3_rgb2_2       # skip rgb interp for transformed vert 2 if z >= the passed far value
+    beqz    $fp, create_poly_g3_rgb3_1       # skip rgb interp for transformed vert 2 if z >= the passed far value
 create_poly_g3_rgb2_2:
     subu    $fp, $ra, $a3                    # calc z dist of transformed vert 2 from passed far value
-    sllv    $fp, $a0                         # shift left by z dist shamt
+    sllv    $fp, $fp, $a0                    # shift left by z dist shamt
     mtc2    $fp, $8                          # set GTE IR0 to the shifted value
     nop
     cop2    0x780010                         # interpolate between RGB and the far color
@@ -2962,56 +3260,59 @@ create_poly_g3_rgb3_1:                       # repeat for vert 3...
     addu    $s1, $sp                         # get sum of z values for transformed vert 1, vert 2, and vert 3
     mtc2    $s5, $6
     slt     $fp, $a3, $sp
-    beqz    $fp, loc_80035B1C
+    beqz    $fp, create_poly_g3_world_rgb_done_2
 create_poly_g3_rgb3_2:
     subu    $fp, $sp, $a3
-    sllv    $fp, $a0
+    sllv    $fp, $fp, $a0
     mtc2    $fp, $8
     nop
     cop2    0x780010
     nop
     mfc2    $s5, $22                         # get the interpolated rgb value
-create_poly_g3_2:
+create_poly_g3_world_rgb_done_2:
     srl     $s1, 5                           # compute sum of z values over 32 (average over 10.666); this is an index
-    srl     $s1, 2                           # multiply by sizeof(void*)
+    sll     $s1, 2                           # multiply by sizeof(void*)
     and     $s3, $gp
     lui     $s2, 0x3000                      # load primitive code constant for POLY_G3
     or      $s3, $s2                         # or with the RGB value for vert 1
     sw      $s3, 4($t3)                      # store primitive code and RGB values for vert 1
     sw      $s4, 0xC($t3)                    # store RGB values for vert 2
     sw      $s5, 0x14($t3)                   # store RGB values for vert 3
-    sub     $sp, $a2, $sp                    # get distance of z value average/ot offset from far value offset
+    sub     $sp, $a2, $s1                    # get distance of z value average/ot offset from far value offset
     andi    $sp, 0x1FFC                      # limit to valid offset in the ot (index < 2048)
     slt     $fp, $sp, min_ot_offset
-    beqz    $fp, add_poly_g3_2               # skip below 2 blocks if no less than the min ot offset seen thus far
+    beqz    $fp, add_poly_g3_world_2         # skip below 2 blocks if no less than the min ot offset seen thus far
     addu    $t6, $a1, min_ot_offset          # get pointer to ot entry at minimum offset
 add_poly_g3_minl_2:
-    move    min_ot_offset, $sp               # record as new minimum ot offset
-    bgez    min_ot_offset, add_poly_g3_1     # skip limiting to 0 if already greater than or equal to
+    addu    min_ot_offset, $sp, $zero        # record as new minimum ot offset
+    bgez    min_ot_offset, add_poly_g3_world_2 # skip limiting to 0 if already greater than or equal to
     addu    $t6, $a1, min_ot_offset          # get pointer to ot entry at new minimum offset
-add_poly_g3_lim_ot_offset_2:
-    move    min_ot_offset, $zero             # limit to 0
+add_poly_g3_world_lim_ot_offset_2:
+    addu    min_ot_offset, $zero, $zero      # limit to 0
     addu    $t6, $a1, min_ot_offset          # get pointer to ot entry at limited minimum offset
-add_poly_g3_2:
+add_poly_g3_world_2:
     lw      $sp, 0($t6)                      # get ot entry currently at min offset
     and     $fp, prim, $gp                   # select lower 3 bytes of prim pointer
     sw      $fp, 0($t6)                      # replace entry at min offset with the selected bytes
-    lui     $ra, 0x600                       # load len for the POLY_G3
-    or      $sp, $ra                         # or with the replaced entry (thereby forming a link)
+    lui     $fp, 0x600                       # load len for the POLY_G3
+    or      $sp, $fp                         # or with the replaced entry (thereby forming a link)
     sw      $sp, 0($t3)                      # store it as the tag for the POLY_G3 prim
     addiu   prim, 0x1C                       # add sizeof(POLY_G3) for next free location in primmem
 transform_worlds_loop_test_2:
     addiu   i_poly_id, -1                    # decrement poly_id iterator (index-based)
-    bnez    i_poly_id transform_worlds_loop_1 # continue while nonzero
+    bnez    i_poly_id, transform_worlds_loop_2 # continue while nonzero
     lhu     $at, 0(p_poly_id)                # get the next poly id
     nop
 transform_worlds_end_2:
-    lw      $sp, 0x1F800034
+    lui     $at, 0x1F80
+    lw      $sp, 0x34($at)
     nop
     lw      $at, arg_10($sp)
     nop
     sw      prim, 0($at)                     # store the new prims_tail
     sload
+    jr      $ra
+    nop
 
 #
 # translate, rotate, and perspective transform polys of the worlds in scratch memory
@@ -3054,7 +3355,7 @@ tmp3 = $ra
     li      $sp, 0x1F8000E0
     sw      $a3, arg_0($sp)                  # save pointer to prims pointer (out param) in scratch memory
     li      $gp, 0xFFFFFF                    # load mask for selecting lower 3 bytes
-    li      $t7, 0x60
+    ori     $t7, $zero, 0x60
     li      scratch_worlds, 0x1F800100
     lw      i_poly_id, 0(poly_ids)           # get poly id count; start poly id iterator at end of poly id list
     addiu   p_poly_id, poly_ids, 2
@@ -3064,14 +3365,14 @@ tmp3 = $ra
     lui     $a0, 0x200                       # load code bits for textured primitives
     lhu     $at, 0(p_poly_id)                # get poly id
     sll     $a2, 2                           # multiply far value by sizeof(void*); it will be used as an ot offset
-    li      min_ot_offset, 0x1FFC            # initialize with max ot offset
+    ori     min_ot_offset, $zero, 0x1FFC     # initialize with max ot offset
 transform_worlds_loop_3:
     addiu   p_poly_id, -2                    # decrement poly id iterator (pointer-based)
     srl     tmp2, $at, 12                    # shift down world index bits
     beq     tmp2, world_idx, transform_poly_3 # skip loading world if already loaded (same world idx)
     andi    $at, 0xFFF                       # clear world index bits (poly_idx = poly_id & 0xFFF)
 load_world_3:
-    move    world_idx, tmp2                  # save world index for above check in next iteration
+    addu    world_idx, tmp2, $zero           # save world index for above check in next iteration
     sll     tmp3, world_idx, 6               # world_idx * sizeof(gfx_world)
     addu    $v0, tmp3, scratch_worlds        # get pointer to the world
     lw      tmp1, 4($v0)                     # get world trans x
@@ -3200,7 +3501,6 @@ transform_poly_3b:
     mtc2    $fp, $3
     mtc2    $ra, $5                          # set GTE VZ0, VZ1, VZ2
     srl     $fp, $v0, 20                     # shift down bits 21-32 from the or'ed values above
-    nop                                      # ...these are bits 9-20 from the first word of the poly data (texinfo/rgbinfo offset divided by 4)
     cop2    0x280030                         # trans, rot, and perspective transform verts
     sll     $fp, 2                           # multiply offset by 4 (it is stored divided by 4)
     addu    $t6, texinfos, $fp               # get pointer to texinfo
@@ -3215,12 +3515,12 @@ create_poly_gt3_7:
     swc2    $13, 0x14(prim)
     swc2    $14, 0x20(prim)                  # store transformed yx values for each vertex in a new POLY_GT3 primitive
     and     $fp, $t1, $t7                    # select semi-transparency bits from texinfo word 1
-    beq     $fp, $t7, create_poly_gt3_8      # skip setting code bits for a semi-trans primitive if semi-trans bits == 3
+    beq     $fp, $t7, create_poly_gt3_world_8 # skip setting code bits for a semi-trans primitive if semi-trans bits == 3
 create_poly_gt3_steq3_3:
     or      $s3, $s2                         # or the primitive code constant (with RGB values)
 create_poly_gt3_stlt3_3:
     or      $s3, $a0                         # set code bits for a semi-trans primitive if semi-trans bits < 3
-create_poly_gt3_8:
+create_poly_gt3_world_8:
     sw      $s3, 4($t3)                      # store primitive code and RGB values for vert 1
     sw      $s4, 0x10($t3)                   # store RGB values for vert 2
     sw      $s5, 0x1C($t3)                   # store RGB values for vert 3
@@ -3228,13 +3528,13 @@ create_poly_gt3_8:
     andi    $ra, 0x1C                        # of the poly data, index of resolved tpage), as a multiple of sizeof(uint32_t)
     addu    $at, $ra, tpages                 # get pointer to resolved tpage
     andi    $ra, $v0, 0x1E                   # select bits 2-5 (?) from the or'ed values above (bits 2-5 from the second word)
-    beqz    $ra, create_poly_gt3_9           # if zero then skip adding offsets for an animated texture
+    beqz    $ra, create_poly_gt3_world_9     # if zero then skip adding offsets for an animated texture
 create_poly_gt3_animtex_3:                   # else the value is the 'animation frame index mask'
     srl     $sp, $v0, 5                      # shift down bits 6-8 from the or'ed values above (bits 6-8 from the second word)
     li      $fp, 0x1F8000E0
     lw      $fp, 0($fp)                      # restore the saved anim_counter argument
     andi    $sp, 7                           # select bits 6-8 from the or'ed values above (anim_period)
-    srlv    $fp, $sp                         # shift the saved anim_counter value right by this amount
+    srlv    $fp, $fp, $sp                    # shift the saved anim_counter value right by this amount
     srl     $sp, $v0, 12
     andi    $sp, 0x1F                        # select bits 1-5 from the or'ed values above (anim_phase)
     addu    $sp, $fp, $sp                    # add as an offset to the shifted anim_counter value
@@ -3242,7 +3542,7 @@ create_poly_gt3_animtex_3:                   # else the value is the 'animation 
     and     $sp, $fp                         # and with the anim_phase + shifted anim_counter value (*see note above)
     sll     $sp, 2                           # multiply by sizeof(texinfo)/2
     addu    $t6, $sp, $t6                    # add as an offset to the texinfo pointer
-create_poly_gt3_9:
+create_poly_gt3_world_9:
     lw      $s3, 4($t6)                      # get second word of texinfo
     lw      $s4, 0($at)                      # get resolved tpage (a bitfield)
     srl     $sp, $s3, 22                     # shift down bits 23-32 of texinfo word 2 (region index)
@@ -3269,7 +3569,7 @@ create_poly_gt3_9:
     sll     $ra, $fp, 8                      # shift y_offs to upper byte of lower halfword
     srl     $fp, $s3, 10
     andi    $fp, 0xF8                        # get bits 14-18 from texinfo word 2 (offs_x) as bits 4-8
-    srlv    $fp, $s5                         # divide by 2^(color_mode) (as the value is stored * 2^(color_mode))
+    srlv    $fp, $fp, $s5                    # divide by 2^(color_mode) (as the value is stored * 2^(color_mode))
     or      $s5, $fp, $ra                    # or with the value with y_offs in upper byte
     srl     $fp, $s0, 16                     # shift down xy value for the second region point
     addu    $fp, $s5                         # add it to the or'ed x_offs/y_offs value (this produces uv for vert 2)
@@ -3304,11 +3604,11 @@ create_poly_gt3_9:
     beqz    $fp, add_poly_gt3_3              # skip below 2 blocks if no less than the min ot offset seen thus far
     addu    $t6, $a1, min_ot_offset          # get pointer to ot entry at minimum offset
 add_poly_gt3_minl_3:
-    move    min_ot_offset, $sp               # record as new minimum ot offset
+    addu    min_ot_offset, $sp, $zero        # record as new minimum ot offset
     bgez    min_ot_offset, add_poly_gt3_3    # skip limiting to 0 if already greater than or equal to
     addu    $t6, $a1, min_ot_offset          # get pointer to ot entry at new minimum offset
 add_poly_gt3_lim_ot_offset_3:
-    move    min_ot_offset, $zero             # limit to 0
+    addu    min_ot_offset, $zero, $zero      # limit to 0
     addu    $t6, $a1, min_ot_offset          # get pointer to ot entry at limited minimum offset
 add_poly_gt3_3:
     lw      $sp, 0($t6)                      # get ot entry currently at min offset
@@ -3342,32 +3642,35 @@ create_poly_g3_3:
     beqz    $fp, add_poly_g3_3               # skip below 2 blocks if no less than the min ot offset seen thus far
     addu    $t6, $a1, min_ot_offset          # get pointer to ot entry at minimum offset
 add_poly_g3_minl_3:
-    move    min_ot_offset, $sp               # record as new minimum ot offset
+    addu    min_ot_offset, $sp, $zero        # record as new minimum ot offset
     bgez    min_ot_offset, add_poly_g3_3     # skip limiting to 0 if already greater than or equal to
     addu    $t6, $a1, min_ot_offset          # get pointer to ot entry at new minimum offset
 add_poly_g3_lim_ot_offset_3:
-    move    min_ot_offset, $zero             # limit to 0
+    addu    min_ot_offset, $zero, $zero      # limit to 0
     addu    $t6, $a1, min_ot_offset          # get pointer to ot entry at limited minimum offset
 add_poly_g3_3:
     lw      $sp, 0($t6)                      # get ot entry currently at min offset
     and     $fp, prim, $gp                   # select lower 3 bytes of prim pointer
     sw      $fp, 0($t6)                      # replace entry at min offset with the selected bytes
-    lui     $ra, 0x600                       # load len for the POLY_G3
-    or      $sp, $ra                         # or with the replaced entry (thereby forming a link)
+    lui     $fp, 0x600                       # load len for the POLY_G3
+    or      $sp, $fp                         # or with the replaced entry (thereby forming a link)
     sw      $sp, 0($t3)                      # store it as the tag for the POLY_G3 prim
     addiu   prim, 0x1C                       # add sizeof(POLY_G3) for next free location in primmem
 transform_worlds_loop_test_3:
     addiu   i_poly_id, -1                    # decrement poly_id iterator (index-based)
-    bnez    i_poly_id transform_worlds_loop_3 # continue while nonzero
+    bnez    i_poly_id, transform_worlds_loop_3 # continue while nonzero
     lhu     $at, 0(p_poly_id)                # get the next poly id
     nop
 transform_worlds_end_3:
-    lw      $sp, 0x1F800034
+    lui     $at, 0x1F80
+    lw      $sp, 0x34($at)
     nop
     lw      $at, arg_10($sp)
     nop
     sw      prim, 0($at)                     # store the new prims_tail
     sload
+    jr      $ra
+    nop
 
 #
 # translate, rotate, and perspective transform polys of the worlds in scratch memory
@@ -3402,7 +3705,7 @@ tmp3 = $ra
     li      $sp, 0x1F8000E0
     sw      $a3, arg_0($sp)                  # save pointer to prims pointer (out param) in scratch memory
     li      $gp, 0xFFFFFF                    # load mask for selecting lower 3 bytes
-    li      $t7, 0x60
+    ori     $t7, $zero, 0x60
     li      scratch_worlds, 0x1F800100
     lw      i_poly_id, 0(poly_ids)           # get poly id count; start poly id iterator at end of poly id list
     addiu   p_poly_id, poly_ids, 2
@@ -3412,14 +3715,14 @@ tmp3 = $ra
     lui     $a0, 0x200                       # load code bits for textured primitives
     lhu     $at, 0(p_poly_id)                # get poly id
     sll     $a2, 2                           # multiply far value by sizeof(void*); it will be used as an ot offset
-    li      min_ot_offset, 0x1FFC            # initialize with max ot offset
+    ori     min_ot_offset, $zero, 0x1FFC     # initialize with max ot offset
 transform_worlds_loop_4:
     addiu   p_poly_id, -2                    # decrement poly id iterator (pointer-based)
     srl     tmp2, $at, 12                    # shift down world index bits
     beq     tmp2, world_idx, transform_poly_4 # skip loading world if already loaded (same world idx)
     andi    $at, 0xFFF                       # clear world index bits (poly_idx = poly_id & 0xFFF)
 load_world_4:
-    move    world_idx, tmp2                  # save world index for above check in next iteration
+    addu    world_idx, tmp2, $zero           # save world index for above check in next iteration
     sll     tmp3, world_idx, 6               # world_idx * sizeof(gfx_world)
     addu    $v0, tmp3, scratch_worlds        # get pointer to the world
     lw      tmp1, 4($v0)                     # get world trans x
@@ -3476,7 +3779,8 @@ transform_poly_4:
     ctc2    $sp, $21
     ctc2    $fp, $22
     ctc2    $ra, $23                         # set GTE far color to the scratch far color
-    li      $ra, transform_poly_fx_000_1     # get start of the next code block
+    lui     $ra, %hi(transform_poly_fx_000_1)
+    addiu   $ra, $ra, %lo(transform_poly_fx_000_1)
     sll     $sp, $at, 7                      # multiply index calculated from fx bits by 32 instructions (128 bytes)
     addu    $ra, $sp                         # add to address of the next code block
     jr      $ra                              # jump to the corresponding 32 instruction code section
@@ -3789,7 +4093,6 @@ transform_poly_4b:
     mtc2    $fp, $3
     mtc2    $ra, $5                          # set GTE VZ0, VZ1, VZ2
     srl     $fp, $v0, 20                     # shift down bits 21-32 from the or'ed values above
-    nop                                      # ...these are bits 9-20 from the first word of the poly data (texinfo/rgbinfo offset divided by 4)
     cop2    0x280030                         # trans, rot, and perspective transform verts
     sll     $fp, 2                           # multiply offset by 4 (it is stored divided by 4)
     addu    $t6, texinfos, $fp               # get pointer to texinfo
@@ -3798,7 +4101,7 @@ transform_poly_4b:
     srl     $t1, 24
     andi    $sp, $t1, 0x80                   # get is_textured flag from texinfo word 1
     beqz    $sp, create_poly_g3_4            # goto create gouraud shaded poly if non-textured
-create_poly_gt3_10:
+create_poly_gt3_world_10:
     and     $s3, $gp                         # select ... values from lower 3 bytes of first word for vert 1
     swc2    $12, 8(prim)
     swc2    $13, 0x14(prim)
@@ -3823,7 +4126,7 @@ create_poly_gt3_animtex_4:                   # else the value is the 'animation 
     li      $fp, 0x1F8000E0
     lw      $fp, 0($fp)                      # restore the saved anim_counter argument
     andi    $sp, 7                           # select bits 6-8 from the or'ed values above (anim_period)
-    srlv    $fp, $sp                         # shift the saved anim_counter value right by this amount
+    srlv    $fp, $fp, $sp                    # shift the saved anim_counter value right by this amount
     srl     $sp, $v0, 12
     andi    $sp, 0x1F                        # select bits 1-5 from the or'ed values above (anim_phase)
     addu    $sp, $fp, $sp                    # add as an offset to the shifted anim_counter value
@@ -3858,7 +4161,7 @@ create_poly_gt3_12:
     sll     $ra, $fp, 8                      # shift y_offs to upper byte of lower halfword
     srl     $fp, $s3, 10
     andi    $fp, 0xF8                        # get bits 14-18 from texinfo word 2 (offs_x) as bits 4-8
-    srlv    $fp, $s5                         # divide by 2^(color_mode) (as the value is stored * 2^(color_mode))
+    srlv    $fp, $fp, $s5                    # divide by 2^(color_mode) (as the value is stored * 2^(color_mode))
     or      $s5, $fp, $ra                    # or with the value with y_offs in upper byte
     srl     $fp, $s0, 16                     # shift down xy value for the second region point
     addu    $fp, $s5                         # add it to the or'ed x_offs/y_offs value (this produces uv for vert 2)
@@ -3893,11 +4196,11 @@ create_poly_gt3_12:
     beqz    $fp, add_poly_gt3_4              # skip below 2 blocks if no less than the min ot offset seen thus far
     addu    $t6, $a1, min_ot_offset          # get pointer to ot entry at minimum offset
 add_poly_gt3_minl_4:
-    move    min_ot_offset, $sp               # record as new minimum ot offset
+    addu    min_ot_offset, $sp, $zero        # record as new minimum ot offset
     bgez    min_ot_offset, add_poly_gt3_4    # skip limiting to 0 if already greater than or equal to
     addu    $t6, $a1, min_ot_offset          # get pointer to ot entry at new minimum offset
 add_poly_gt3_lim_ot_offset_4:
-    move    min_ot_offset, $zero             # limit to 0
+    addu    min_ot_offset, $zero, $zero      # limit to 0
     addu    $t6, $a1, min_ot_offset          # get pointer to ot entry at limited minimum offset
 add_poly_gt3_4:
     lw      $sp, 0($t6)                      # get ot entry currently at min offset
@@ -3931,32 +4234,35 @@ create_poly_g3_4:
     beqz    $fp, add_poly_g3_4               # skip below 2 blocks if no less than the min ot offset seen thus far
     addu    $t6, $a1, min_ot_offset          # get pointer to ot entry at minimum offset
 add_poly_g3_minl_4:
-    move    min_ot_offset, $sp               # record as new minimum ot offset
+    addu    min_ot_offset, $sp, $zero        # record as new minimum ot offset
     bgez    min_ot_offset, add_poly_g3_4     # skip limiting to 0 if already greater than or equal to
     addu    $t6, $a1, min_ot_offset          # get pointer to ot entry at new minimum offset
-add_poly_g3_lim_ot_offset_4:
-    move    min_ot_offset, $zero             # limit to 0
+add_poly_g3_world_lim_ot_offset_4:
+    addu    min_ot_offset, $zero, $zero      # limit to 0
     addu    $t6, $a1, min_ot_offset          # get pointer to ot entry at limited minimum offset
 add_poly_g3_4:
     lw      $sp, 0($t6)                      # get ot entry currently at min offset
     and     $fp, prim, $gp                   # select lower 3 bytes of prim pointer
     sw      $fp, 0($t6)                      # replace entry at min offset with the selected bytes
-    lui     $ra, 0x600                       # load len for the POLY_G3
-    or      $sp, $ra                         # or with the replaced entry (thereby forming a link)
+    lui     $fp, 0x600                       # load len for the POLY_G3
+    or      $sp, $fp                         # or with the replaced entry (thereby forming a link)
     sw      $sp, 0($t3)                      # store it as the tag for the POLY_G3 prim
     addiu   prim, 0x1C                       # add sizeof(POLY_G3) for next free location in primmem
 transform_worlds_loop_test_4:
     addiu   i_poly_id, -1                    # decrement poly_id iterator (index-based)
-    bnez    i_poly_id transform_worlds_loop_4 # continue while nonzero
+    bnez    i_poly_id, transform_worlds_loop_4 # continue while nonzero
     lhu     $at, 0(p_poly_id)                # get the next poly id
     nop
 transform_worlds_end_4:
-    lw      $sp, 0x1F800034
+    lui     $at, 0x1F80
+    lw      $sp, 0x34($at)
     nop
     lw      $at, arg_10($sp)
     nop
     sw      prim, 0($at)                     # store the new prims_tail
     sload
+    jr      $ra
+    nop
 
 #
 # translate, rotate, and perspective transform polys of the worlds in scratch memory
@@ -3967,7 +4273,7 @@ transform_worlds_end_4:
 #   - fx bit = 0 => use far color scratch values 1-3, IR0 scratch value 4
 #   - fx bit = 1 => use far color scratch values 5-7, IR0 scratch value 8
 #
-#   if a transformed vertex z is less than the far value
+#   if a transformed vertex z is greater than the far value
 #   the result color for that vert is then interpolated
 #   with far color scratch values 39-41 and IR0 = (transformed vert z - far) << amt
 #
@@ -4000,29 +4306,29 @@ tmp3 = $ra
     cfc2    $s3, $21
     cfc2    $s4, $22
     cfc2    $s5, $23                         # $s3-$s5 = current GTE FC (far color)
-    sw      $s3, arg_4($sp)
-    sw      $s4, arg_8($sp)
-    sw      $s5, arg_C($sp)                  # store current far color on stack
+    sw      $s3, 4($sp)
+    sw      $s4, 8($sp)
+    sw      $s5, 0xC($sp)                    # store current far color on stack
     li      $gp, 0xFFFFFF                    # load mask for selecting lower 3 bytes
-    li      $t7, 0x60
+    ori     $t7, $zero, 0x60
     li      scratch_worlds, 0x1F800100
     lw      i_poly_id, 0(poly_ids)           # get poly id count; start poly id iterator at end of poly id list
     addiu   p_poly_id, poly_ids, 2
     addu    p_poly_id, i_poly_id
     addu    p_poly_id, i_poly_id             # get pointer to the current poly id
     li      world_idx, 0xFFFF
-    move    $a3, $at                         # preserve far value argument
-    move    $a0, $ra                         # preserve shamt argument
+    addu    $a3, $at, $zero                  # preserve far value argument
+    addu    $a0, $ra, $zero                  # preserve shamt argument
     lhu     $at, 0(p_poly_id)                # get poly id
     sll     $a2, 2                           # multiply far value by sizeof(void*); it will be used as an ot offset
-    li      min_ot_offset, 0x1FFC            # initialize with max ot offset
+    ori     min_ot_offset, $zero, 0x1FFC     # initialize with max ot offset
 transform_worlds_loop_5:
     addiu   p_poly_id, -2                    # decrement poly id iterator (pointer-based)
     srl     tmp2, $at, 12                    # shift down world index bits
     beq     tmp2, world_idx, transform_poly_5 # skip loading world if already loaded (same world idx)
     andi    $at, 0xFFF                       # clear world index bits (poly_idx = poly_id & 0xFFF)
 load_world_5:
-    move    world_idx, tmp2                  # save world index for above check in next iteration
+    addu    world_idx, tmp2, $zero           # save world index for above check in next iteration
     sll     tmp3, world_idx, 6               # world_idx * sizeof(gfx_world)
     addu    $v0, tmp3, scratch_worlds        # get pointer to the world
     lw      tmp1, 4($v0)                     # get world trans x
@@ -4062,7 +4368,7 @@ transform_poly_5:
     lw      $sp, 0($t1)
     lw      $fp, 4($t1)
     lw      $ra, 8($t1)                      # get the first 3 scratch values, an RGB far color
-    lwc2    $8, 0xC($1)                      # set GTE IR0 to the 4th scratch value
+    lwc2    $8, 0xC($t1)                     # set GTE IR0 to the 4th scratch value
     ctc2    $sp, $21
     ctc2    $fp, $22
     ctc2    $ra, $23                         # set GTE FC (far color) to the scratch far color
@@ -4074,8 +4380,9 @@ transform_poly_5:
     sll     $ra, 2                           # shift up to bit 3
     or      $sp, $ra                         # or with the other 2 fx bits
                                              # sp = (v1_fx | (v2_fx << 1) | (v3_fx << 2))
-    li      $ra, transform_poly_fx_000_2     # get start of the next code block
-    sll     $sp, $at, 7                      # multiply index calculated from fx bits by 32 instructions (128 bytes)
+    lui     $ra, %hi(transform_poly_fx_000_2)
+    addiu   $ra, $ra, %lo(transform_poly_fx_000_2)
+    sll     $sp, $sp, 7                      # multiply index calculated from fx bits by 32 instructions (128 bytes)
     addu    $ra, $sp                         # add to address of the next code block
     jr      $ra                              # jump to the corresponding 32 instruction code section
     nor     $fp, $gp, $zero                  # get mask for selecting upper byte
@@ -4403,7 +4710,6 @@ transform_poly_5b:
     beqz    $sp, create_poly_g3_5            # goto create gouraud shaded poly if non-textured
     nop
 create_poly_gt3_13:
-    and     $s3, $gp                         # select ... values from lower 3 bytes of first word for vert 1
     swc2    $12, 8(prim)
     swc2    $13, 0x14(prim)
     swc2    $14, 0x20(prim)                  # store transformed yx values for each vertex in a new POLY_GT3 primitive
@@ -4412,10 +4718,10 @@ create_poly_gt3_interp2_1_1:
     mtc2    $s3, $6                          # set GTE RGB to vert 1 rgb value
 create_poly_gt3_test_z1_ltfar:
     slt     $fp, $a3, $sp
-    beqz    $fp, create_poly_gt3_interp2_2   # skip second interpolation for vert 1 if transformed z value is greater than or equal to far value
+    beqz    $fp, create_poly_gt3_interp2_2_1 # skip second interpolation for vert 1 if transformed z value is greater than or equal to far value
 create_poly_gt3_z1_gteqfar:
     subu    $fp, $sp, $a3
-    sllv    $fp, $a0
+    sllv    $fp, $fp, $a0
     mtc2    $fp, $8                          # set GTE IR0 = (transformed vert1 z - far value) << amt
     nop
     cop2    0x780010                         # interpolate between RGB and the far color
@@ -4428,10 +4734,10 @@ create_poly_gt3_interp2_2_1:
     mtc2    $s4, $6                          # set GTE RGB to vert 2 rgb value
 create_poly_gt3_test_z2_ltfar:
     slt     $fp, $a3, $ra
-    beqz    $fp, create_poly_gt3_interp2_3   # skip second interpolation for vert 2 if transformed z value is greater than or equal to far value
+    beqz    $fp, create_poly_gt3_interp2_3_1 # skip second interpolation for vert 2 if transformed z value is greater than or equal to far value
 create_poly_gt3_z2_gteqfar:
     subu    $fp, $ra, $a3
-    sllv    $fp, $a0
+    sllv    $fp, $fp, $a0
     mtc2    $fp, $8                          # set GTE IR0 = (transformed vert2 z - far value) << amt
     nop
     cop2    0x780010                         # interpolate between RGB and the far color
@@ -4444,18 +4750,18 @@ create_poly_gt3_interp2_3_1:
     mtc2    $s5, $6                          # set GTE RGB to vert 3 rgb value
 create_poly_gt3_test_z3_ltfar:
     slt     $fp, $a3, $sp
-    beqz    $fp, create_poly_gt3_interp2_3   # skip second interpolation for vert 3 if transformed z value is greater than or equal to far value
+    beqz    $fp, create_poly_gt3_depth_5     # skip second interpolation for vert 3 if transformed z value is greater than or equal to far value
 create_poly_gt3_z3_gteqfar:
     subu    $fp, $sp, $a3
-    sllv    $fp, $a0
+    sllv    $fp, $fp, $a0
     mtc2    $fp, $8                          # set GTE IR0 = (transformed vert3 z - far value) << amt
     nop
     cop2    0x780010                         # interpolate between RGB and the far color
     nop
     mfc2    $s5, $22                         # get the interpolated value
-create_poly_gt3_14:
-    srl     $sp, 5                           # compute transformed z values sum over 32 (average over 10.666); this is an index
-    sll     $sp, 2                           # multiply by sizeof(void*)
+create_poly_gt3_depth_5:
+    srl     $s1, 5                           # compute transformed z values sum over 32 (average over 10.666); this is an index
+    sll     $s1, 2                           # multiply by sizeof(void*)
     and     $s3, $gp                         # select rgb bits for vert 1 result of second interpolation
     and     $fp, $t1, $t7                    # select semi-transparency bits from texinfo word 1
     beq     $fp, $t7, create_poly_gt3_14     # skip setting code bits for a semi-trans primitive if semi-trans bits == 3
@@ -4481,7 +4787,7 @@ create_poly_gt3_animtex_5:                   # else the value is the 'animation 
     li      $fp, 0x1F8000E0
     lw      $fp, 0($fp)                      # restore the saved anim_counter argument
     andi    $sp, 7                           # select bits 6-8 from the or'ed values above (anim_period)
-    srlv    $fp, $sp                         # shift the saved anim_counter value right by this amount
+    srlv    $fp, $fp, $sp                    # shift the saved anim_counter value right by this amount
     srl     $sp, $v0, 12
     andi    $sp, 0x1F                        # select bits 1-5 from the or'ed values above (anim_phase)
     addu    $sp, $fp, $sp                    # add as an offset to the shifted anim_counter value
@@ -4516,7 +4822,7 @@ create_poly_gt3_15:
     sll     $ra, $fp, 8                      # shift y_offs to upper byte of lower halfword
     srl     $fp, $s3, 10
     andi    $fp, 0xF8                        # get bits 14-18 from texinfo word 2 (offs_x) as bits 4-8
-    srlv    $fp, $s5                         # divide by 2^(color_mode) (as the value is stored * 2^(color_mode))
+    srlv    $fp, $fp, $s5                    # divide by 2^(color_mode) (as the value is stored * 2^(color_mode))
     or      $s5, $fp, $ra                    # or with the value with y_offs in upper byte
     srl     $fp, $s0, 16                     # shift down xy value for the second region point
     addu    $fp, $s5                         # add it to the or'ed x_offs/y_offs value (this produces uv for vert 2)
@@ -4539,17 +4845,17 @@ create_poly_gt3_15:
     sw      $ra, 0x18(prim)                  # store tpage id and uv for vert 2 in the POLY_GT3 prim
     sh      $t6, 0x24(prim)                  # store uv for vert 3 in the POLY_GT3 prim
 
-    sub     $sp, $a2, $sp                    # get distance from far value offset
+    sub     $sp, $a2, $s1                    # get distance from far value offset
     andi    $sp, 0x1FFC                      # limit to valid offset in the ot (index < 2048)
     slt     $fp, $sp, min_ot_offset
-    beqz    $fp, add_poly_gt3_4              # skip below 2 blocks if no less than the min ot offset seen thus far
+    beqz    $fp, add_poly_gt3_5              # skip below 2 blocks if no less than the min ot offset seen thus far
     addu    $t6, $a1, min_ot_offset          # get pointer to ot entry at minimum offset
 add_poly_gt3_minl_5:
-    move    min_ot_offset, $sp               # record as new minimum ot offset
-    bgez    min_ot_offset, add_poly_gt3_4    # skip limiting to 0 if already greater than or equal to
+    addu    min_ot_offset, $sp, $zero        # record as new minimum ot offset
+    bgez    min_ot_offset, add_poly_gt3_5    # skip limiting to 0 if already greater than or equal to
     addu    $t6, $a1, min_ot_offset          # get pointer to ot entry at new minimum offset
 add_poly_gt3_lim_ot_offset_5:
-    move    min_ot_offset, $zero             # limit to 0
+    addu    min_ot_offset, $zero, $zero      # limit to 0
     addu    $t6, $a1, min_ot_offset          # get pointer to ot entry at limited minimum offset
 add_poly_gt3_5:
     lw      $sp, 0($t6)                      # get ot entry currently at min offset
@@ -4573,7 +4879,7 @@ create_poly_g3_test_z1_ltfar:
     beqz    $fp, create_poly_g3_interp2_2    # skip second interpolation for vert 1 if transformed z value is greater than or equal to far value
 create_poly_g3_z1_gteqfar:
     subu    $fp, $sp, $a3
-    sllv    $fp, $a0
+    sllv    $fp, $fp, $a0
     mtc2    $fp, $8                          # set GTE IR0 = (transformed vert1 z - far value) << amt
     nop
     cop2    0x780010                         # interpolate between RGB and the far color
@@ -4589,7 +4895,7 @@ create_poly_g3_test_z2_ltfar:
     beqz    $fp, create_poly_g3_interp2_3    # skip second interpolation for vert 2 if transformed z value is greater than or equal to far value
 create_poly_g3_z2_gteqfar:
     subu    $fp, $ra, $a3
-    sllv    $fp, $a0
+    sllv    $fp, $fp, $a0
     mtc2    $fp, $8                          # set GTE IR0 = (transformed vert2 z - far value) << amt
     nop
     cop2    0x780010                         # interpolate between RGB and the far color
@@ -4605,53 +4911,56 @@ create_poly_g3_test_z3_ltfar:
     beqz    $fp, create_poly_g3_5b           # skip second interpolation for vert 3 if transformed z value is greater than or equal to far value
 create_poly_g3_z3_gteqfar:
     subu    $fp, $sp, $a3
-    sllv    $fp, $a0
+    sllv    $fp, $fp, $a0
     mtc2    $fp, $8                          # set GTE IR0 = (transformed vert3 z - far value) << amt
     nop
     cop2    0x780010                         # interpolate between RGB and the far color
     nop
     mfc2    $s5, $22                         # get the interpolated value
 create_poly_g3_5b:
-    srl     $sp, 5                           # compute transformed z values sum over 32 (average over 10.666); this is an index
-    sll     $sp, 2                           # multiply by sizeof(void*)
+    srl     $s1, 5                           # compute transformed z values sum over 32 (average over 10.666); this is an index
+    sll     $s1, 2                           # multiply by sizeof(void*)
     and     $s3, $gp                         # select rgb bits for vert 1 result of second interpolation
     lui     $s2, 0x3000                      # load primitive code constant for POLY_G3
     or      $s3, $s2                         # or with the RGB values
     sw      $s3, 4($t3)                      # store primitive code and RGB values for vert 1
     sw      $s4, 0xC($t3)                    # store RGB values for vert 2
     sw      $s5, 0x14($t3)                   # store RGB values for vert 3
-    sub     $sp, $a2, $sp                    # get distance of transformed z values average from far value offset
+    sub     $sp, $a2, $s1                    # get distance of transformed z values average from far value offset
     andi    $sp, 0x1FFC                      # limit to valid offset in the ot (index < 2048)
     slt     $fp, $sp, min_ot_offset
     beqz    $fp, add_poly_g3_5               # skip below 2 blocks if no less than the min ot offset seen thus far
     addu    $t6, $a1, min_ot_offset          # get pointer to ot entry at minimum offset
 add_poly_g3_minl_5:
-    move    min_ot_offset, $sp               # record as new minimum ot offset
+    addu    min_ot_offset, $sp, $zero        # record as new minimum ot offset
     bgez    min_ot_offset, add_poly_g3_5     # skip limiting to 0 if already greater than or equal to
     addu    $t6, $a1, min_ot_offset          # get pointer to ot entry at new minimum offset
 add_poly_g3_lim_ot_offset_5:
-    move    min_ot_offset, $zero             # limit to 0
+    addu    min_ot_offset, $zero, $zero      # limit to 0
     addu    $t6, $a1, min_ot_offset          # get pointer to ot entry at limited minimum offset
 add_poly_g3_5:
     lw      $sp, 0($t6)                      # get ot entry currently at min offset
     and     $fp, prim, $gp                   # select lower 3 bytes of prim pointer
     sw      $fp, 0($t6)                      # replace entry at min offset with the selected bytes
-    lui     $ra, 0x600                       # load len for the POLY_G3
-    or      $sp, $ra                         # or with the replaced entry (thereby forming a link)
+    lui     $fp, 0x600                       # load len for the POLY_G3
+    or      $sp, $fp                         # or with the replaced entry (thereby forming a link)
     sw      $sp, 0($t3)                      # store it as the tag for the POLY_G3 prim
     addiu   prim, 0x1C                       # add sizeof(POLY_G3) for next free location in primmem
 transform_worlds_loop_test_5:
     addiu   i_poly_id, -1                    # decrement poly_id iterator (index-based)
-    bnez    i_poly_id transform_worlds_loop_5 # continue while nonzero
+    bnez    i_poly_id, transform_worlds_loop_5 # continue while nonzero
     lhu     $at, 0(p_poly_id)                # get the next poly id
     nop
 transform_worlds_end_5:
-    lw      $sp, 0x1F800034
+    lui     $at, 0x1F80
+    lw      $sp, 0x34($at)
     nop
     lw      $at, arg_10($sp)
     nop
     sw      prim, 0($at)                     # store the new prims_tail
     sload
+    jr      $ra
+    nop
 
 #
 # translate, rotate, and perspective transform polys of the worlds in scratch memory
@@ -4685,12 +4994,12 @@ tmp2 = $fp
 tmp3 = $ra
     ssave
     lw      $t7, arg_10($sp)
-    lw      $fp, arg_14($sp)                 # get regions argument
+    lw      $ra, arg_14($sp)                 # get regions argument
     lw      prim, 0($t7)                     # get pointer to primitive memory
     lui     $gp, 0x1F80                      # pointer to start of scratch memory
-    sw      $a3, 0x1F8000E0                  # store a3 argument in scratch
-    sw      $fp, 0x1F8000E4                  # store regions argument in scratch
-    li      $t7, 0x60
+    sw      $a3, 0xE0($gp)                   # store a3 argument in scratch
+    sw      $ra, 0xE4($gp)                   # store regions argument in scratch
+    ori     $t7, $zero, 0x60
     lw      i_poly_id, 0(poly_ids)           # get poly id count; start poly id iterator at end of poly id list
     addiu   p_poly_id, poly_ids, 2
     addu    p_poly_id, i_poly_id
@@ -4698,14 +5007,14 @@ tmp3 = $ra
     li      world_idx, 0xFFFF
     lhu     $at, 0(p_poly_id)                # get poly id
     sll     $a2, 2                           # multiply far value by sizeof(void*); it will be used as an ot offset
-    li      min_ot_offset, 0x1FFC            # initialize with max ot offset
+    ori     min_ot_offset, $zero, 0x1FFC     # initialize with max ot offset
 transform_worlds_loop_6:
     addiu   p_poly_id, -2                    # decrement poly id iterator (pointer-based)
     srl     tmp2, $at, 12                    # shift down world index bits
-    beq     tmp2, world_idx, loc_80035510    # skip loading world if already loaded (same world idx)
+    beq     tmp2, world_idx, transform_poly_6 # skip loading world if already loaded (same world idx)
     andi    $at, 0xFFF                       # clear world index bits (poly_idx = poly_id & 0xFFF)
 load_world_6:
-    move    world_idx, tmp2                  # save world index for above check in next iteration
+    addu    world_idx, tmp2, $zero           # save world index for above check in next iteration
     sll     tmp3, world_idx, 6               # world_idx * sizeof(gfx_world)
     li      $v0, 0x1F800100
     addu    $v0, tmp3                        # get pointer to the world
@@ -4766,7 +5075,7 @@ transform_poly_6_test_v1xs_lt0:
 transform_poly_6_v1xs_lt0:
     negu    $at, $at
 transform_poly_6_v1xs_gteq0:
-    move    $a0, $at                         # save the result (i.e. abs(v1->x + world->trans.x - dark2_illum.x))
+    addu    $a0, $zero, $at                  # save the result (i.e. abs(v1->x + world->trans.x - dark2_illum.x))
     lw      $t6, 4($t1)                      # get second word of structure
     sra     $at, $sp, 16                     # select vert 1 y
     addu    $t6, $at                         # add to second word of structure
@@ -4774,7 +5083,7 @@ transform_poly_6_v1xs_gteq0:
     nop
     subu    $at, $t6, $at                    # subtract it from sum of vert 1 y and structure second word
 transform_poly_6_abs_v1ys:
-transform_poly_6_test_v1ys_lt0
+transform_poly_6_test_v1ys_lt0:
     bgez    $at, transform_poly_6_v1ys_gteq0 # and get absolute value
     nop
 transform_poly_6_v1ys_lt0:
@@ -4797,7 +5106,7 @@ transform_poly_6_test_v2xs_lt0:
 transform_poly_6_v2xs_lt0:
     negu    $at, $at
 transform_poly_6_v2xs_gteq0:
-    move    $t0, $at                         # save the result (i.e. abs(v2->x + world->trans.x - dark2_illum.x))
+    addu    $t0, $zero, $at                  # save the result (i.e. abs(v2->x + world->trans.x - dark2_illum.x))
     lw      $t6, 4($t1)                      # get second word of structure
     sra     $at, $fp, 16                     # select vert 2 y
     addu    $t6, $at                         # add to second word of structure
@@ -4822,13 +5131,13 @@ transform_poly_6_v2ys_gteq0:
     nop
     subu    $at, $t6, $at                    # subtract it from sum of vert 3 x and structure first word
 transform_poly_6_abs_v3xs:
-transform_poly_6_test_v3xs_lt0
+transform_poly_6_test_v3xs_lt0:
     bgez    $at, transform_poly_6_v3xs_gteq0 # and get absolute value
     nop
 transform_poly_6_v3xs_lt0:
     negu    $at, $at
 transform_poly_6_v3xs_gteq0:
-    move    $s6, $at                         # save the result (i.e. abs(v3->x + world->trans.x - dark2_illum.x))
+    addu    $s6, $zero, $at                  # save the result (i.e. abs(v3->x + world->trans.x - dark2_illum.x))
     lw      $t6, 4($t1)                      # get second word of structure
     sra     $at, $ra, 16                     # select vert 3 y
     addu    $t6, $at                         # add to second word of structure
@@ -4848,24 +5157,24 @@ transform_poly_6_v3ys_gteq0:
     li      $at, 0x70006                     # load mask for selecting z values
     srl     $sp, $s3, 24                     # (vert 1) shift down upper 8 bits of 1st word to lower 8 bits
     sll     $sp, 3                           # and shift up to multiple of 8, to bits 11-4
-    and     $s0, $at                         # use mask to select bits from second word
-    sll     $t1, $s0, 10                     # shift bits 1 and 2 up to 12 and 13
+    and     $t6, $s0, $at                    # use mask to select bits from second word
+    sll     $t1, $t6, 10                     # shift bits 1 and 2 up to 12 and 13
     or      $sp, $t1                         # or with bits 11-4
-    srl     $t1, $s0, 3                      # shift bits 17-19 down to 14-16
+    srl     $t1, $t6, 3                      # shift bits 17-19 down to 14-16
     or      $sp, $t1                         # final value sp is z value for vert 1
     srl     $fp, $s4, 24                     # repeat for vert 2...
     sll     $fp, 3
-    and     $s1, $at
-    sll     $t1, $s1, 10
+    and     $t6, $s1, $at
+    sll     $t1, $t6, 10
     or      $fp, $t1
-    srl     $t1, $s1, 3
+    srl     $t1, $t6, 3
     or      $fp, $t1                         # fp is z value for vert 2
     srl     $ra, $s5, 24                     # and vert 3 ...
     sll     $ra, 3
-    and     $s2, $at
-    sll     $t1, $s2, 10
+    and     $t6, $s2, $at
+    sll     $t1, $t6, 10
     or      $ra, $t1
-    srl     $t1, $s2, 3
+    srl     $t1, $t6, 3
     or      $ra, $t1                         # ra is z value for vert 3
     mtc2    $sp, $1
     mtc2    $fp, $3
@@ -4913,11 +5222,11 @@ transform_poly_v1fx_test_sum_lt4096:
     bnez    $sp, transform_poly_v1fx_sum_lt4096 # skip upper limiting if sum is less than 4096
     nop
 transform_poly_v1fx_sum_gteq4096:
-    bgez    $zero, loc_80037934              # skip lower limiting
-    li      $a0, 0xFFF                       # upper limit at 4095
+    bgez    $zero, transform_poly_v1fx       # skip lower limiting
+    ori     $a0, $zero, 0xFFF                # upper limit at 4095
 transform_poly_v1fx_sum_lt4096:
 transform_poly_v1fx_test_sum_gteq0:
-    bgez    $a0, loc_80037934                # skip lower limiting if sum is greater than or equal to 0
+    bgez    $a0, transform_poly_v1fx         # skip lower limiting if sum is greater than or equal to 0
     nop
 transform_poly_v1fx_sum_lt0:
     move    $a0, $zero                       # lower limit at 0
@@ -4938,7 +5247,7 @@ transform_poly_v1fx:
     nop
     subu    $at, $t6, $at                    # subtract it from sum of vert 2 z and world trans z
 transform_poly_6_abs_v2zs:
-transform_poly_6_test_v2zs_lt0
+transform_poly_6_test_v2zs_lt0:
     bgez    $at, transform_poly_6_v2zs_gteq0 # and get absolute value
     nop
 transform_poly_6_v2zs_lt0:
@@ -4970,7 +5279,7 @@ transform_poly_v2fx_test_sum_lt4096:
     nop
 transform_poly_v2fx_sum_gteq4096:
     bgez    $zero, transform_poly_v2fx       # skip lower limiting
-    li      $t0, 0xFFF                       # upper limit at 4095
+    ori     $t0, $zero, 0xFFF                # upper limit at 4095
 transform_poly_v2fx_sum_lt4096:
 transform_poly_v2fx_test_sum_gteq0:
     bgez    $t0, transform_poly_v2fx         # skip lower limiting if sum is greater than or equal to 0
@@ -4994,7 +5303,7 @@ transform_poly_v2fx:
     nop
     subu    $at, $t6, $at                    # subtract it from sum of vert 3 z and structure third word
 transform_poly_6_abs_v3zs:
-transform_poly_6_test_v3zs_lt0
+transform_poly_6_test_v3zs_lt0:
     bgez    $at, transform_poly_6_v3zs_gteq0 # and get absolute value
     nop
 transform_poly_6_v3zs_lt0:
@@ -5011,7 +5320,7 @@ transform_poly_6_v3zs_gteq0:
     srlv    $sp, $s6, $at
     subu    $s6, $t6, $sp                    # set $s6 = sum3+(sum3>>dark2_shamt_add)-(sum3>>dark2_shamt_sub)
 transform_poly_test_v3fx_3:
-    andi    $at, $s1, 1                      # select bit 1 of vert 2 word 2 (fx bit)
+    andi    $at, $s2, 1                      # select bit 1 of vert 3 word 2 (fx bit)
     beqz    $at, transform_poly_v3fx_false_3 # if false then load dark2_amb_fx0
     lw      $t6, 0x5C($gp)
     nop
@@ -5026,7 +5335,7 @@ transform_poly_v3fx_test_sum_lt4096:
     nop
 transform_poly_v3fx_sum_gteq4096:
     bgez    $zero, transform_poly_v3fx       # skip lower limiting
-    li      $s6, 0xFFF                       # upper limit at 4095
+    ori     $s6, $zero, 0xFFF                # upper limit at 4095
 transform_poly_v3fx_sum_lt4096:
 transform_poly_v3fx_test_sum_gteq0:
     bgez    $s6, transform_poly_v3fx         # skip lower limiting if sum is greater than or equal to 0
@@ -5054,7 +5363,7 @@ transform_poly_v3fx:
     andi    $sp, $t1, 0x80                   # get is_textured flag from texinfo word 1
     beqz    $sp, create_poly_g3_6            # goto create gouraud shaded poly if non-textured
 create_poly_gt3_16:
-    and     $s3, $gp                         # select rgb value for vert 1 from lower 3 bytes of interpolation result
+    and     $s3, $fp                         # select rgb value for vert 1 from lower 3 bytes of interpolation result
     swc2    $12, 8(prim)
     swc2    $13, 0x14(prim)
     swc2    $14, 0x20(prim)                  # store transformed yx values for each vertex in a new POLY_GT3 primitive
@@ -5063,6 +5372,7 @@ create_poly_gt3_16:
 create_poly_gt3_steq3_6:
     or      $s3, $s2                         # or the primitive code constant (with RGB values)
 create_poly_gt3_stlt3_6:
+    lui     $ra, 0x200
     or      $s3, $ra                         # set code bits for a semi-trans primitive if semi-trans bits < 3
 create_poly_gt3_17:
     sw      $s3, 4($t3)                      # store primitive code and RGB values for vert 1
@@ -5075,10 +5385,9 @@ create_poly_gt3_17:
     beqz    $ra, create_poly_gt3_18          # if zero then skip adding offsets for an animated texture
 create_poly_gt3_animtex_6:                   # else the value is the 'animation frame index mask'
     srl     $sp, $v0, 5                      # shift down bits 6-8 from the or'ed values above (bits 6-8 from the second word)
-    li      $fp, 0x1F8000E0
-    lw      $fp, 0($fp)                      # restore the saved anim_counter argument
+    lw      $fp, 0xE0($gp)                   # restore the saved anim_counter argument
     andi    $sp, 7                           # select bits 6-8 from the or'ed values above (anim_period)
-    srlv    $fp, $sp                         # shift the saved anim_counter value right by this amount
+    srlv    $fp, $fp, $sp                    # shift the saved anim_counter value right by this amount
     srl     $sp, $v0, 12
     andi    $sp, 0x1F                        # select bits 1-5 from the or'ed values above (anim_phase)
     addu    $sp, $fp, $sp                    # add as an offset to the shifted anim_counter value
@@ -5114,7 +5423,7 @@ create_poly_gt3_18:
     sll     $ra, $fp, 8                      # shift y_offs to upper byte of lower halfword
     srl     $fp, $s3, 10
     andi    $fp, 0xF8                        # get bits 14-18 from texinfo word 2 (offs_x) as bits 4-8 (the value is stored / 8)
-    srlv    $fp, $s5                         # divide by 2^(color_mode) (as the value is stored * 2^(color_mode))
+    srlv    $fp, $fp, $s5                    # divide by 2^(color_mode) (as the value is stored * 2^(color_mode))
     or      $s5, $fp, $ra                    # or with the value with y_offs in upper byte
     srl     $fp, $s0, 16                     # shift down xy value for the second region point
     addu    $fp, $s5                         # add it to the or'ed x_offs/y_offs value (this produces uv for vert 2)
@@ -5149,15 +5458,16 @@ create_poly_gt3_18:
     beqz    $fp, add_poly_gt3_6              # skip below 2 blocks if no less than the min ot offset seen thus far
     addu    $t6, $a1, min_ot_offset          # get pointer to ot entry at minimum offset
 add_poly_gt3_minl_6:
-    move    min_ot_offset, $sp               # record as new minimum ot offset
+    addu    min_ot_offset, $sp, $zero        # record as new minimum ot offset
     bgez    min_ot_offset, add_poly_gt3_6    # skip limiting to 0 if already greater than or equal to
     addu    $t6, $a1, min_ot_offset          # get pointer to ot entry at new minimum offset
 add_poly_gt3_lim_ot_offset_6:
-    move    min_ot_offset, $zero             # limit to 0
+    addu    min_ot_offset, $zero, $zero      # limit to 0
     addu    $t6, $a1, min_ot_offset          # get pointer to ot entry at limited minimum offset
 add_poly_gt3_6:
     lw      $sp, 0($t6)                      # get ot entry currently at min offset
-    and     $fp, prim, $gp                   # select lower 3 bytes of prim pointer
+    li      $fp, 0xFFFFFF
+    and     $fp, prim, $fp                   # select lower 3 bytes of prim pointer
     sw      $fp, 0($t6)                      # replace entry at min offset with the selected bytes
     lui     $ra, 0x900                       # load len for the POLY_GT3
     or      $sp, $ra                         # or with the replaced entry (thereby forming a link)
@@ -5165,13 +5475,12 @@ add_poly_gt3_6:
     addiu   prim, 0x28  # '('                # add sizeof(POLY_GT3) for next free location in primmem
     bgez    $zero, transform_worlds_loop_test_6 # loop
     nop
-create_poly_g3_2:
+create_poly_g3_6:
     swc2    $12, 8($t3)
     swc2    $13, 0x10($t3)
     swc2    $14, 0x18($t3)                   # store transformed yx values for each vertex in a new POLY_G3 primitive
     lui     $s2, 0x3000                      # load primitive code constant for POLY_G3
     or      $s3, $s2                         # or with the RGB value for vert 1
-    and     $s3, $gp
     sw      $s3, 4($t3)                      # store primitive code and RGB values for vert 1
     sw      $s4, 0xC($t3)                    # store RGB values for vert 2
     sw      $s5, 0x14($t3)                   # store RGB values for vert 3
@@ -5180,35 +5489,37 @@ create_poly_g3_2:
     mfc2    $ra, $19                         # get calculated vert z values from transformation
     addu    $sp, $fp
     addu    $sp, $ra
-    srl     $s1, 5                           # compute sum of z values over 32 (average over 10.666); this is an index
-    srl     $s1, 2                           # multiply by sizeof(void*)
+    srl     $sp, 5                           # compute sum of z values over 32 (average over 10.666); this is an index
+    sll     $sp, 2                           # multiply by sizeof(void*)
     sub     $sp, $a2, $sp                    # get distance of z value average/ot offset from far value offset
     andi    $sp, 0x1FFC                      # limit to valid offset in the ot (index < 2048)
     slt     $fp, $sp, min_ot_offset
-    beqz    $fp, add_poly_g3_2               # skip below 2 blocks if no less than the min ot offset seen thus far
+    beqz    $fp, add_poly_g3_6               # skip below 2 blocks if no less than the min ot offset seen thus far
     addu    $t6, $a1, min_ot_offset          # get pointer to ot entry at minimum offset
 add_poly_g3_minl_6:
-    move    min_ot_offset, $sp               # record as new minimum ot offset
+    addu    min_ot_offset, $sp, $zero        # record as new minimum ot offset
     bgez    min_ot_offset, add_poly_g3_6     # skip limiting to 0 if already greater than or equal to
     addu    $t6, $a1, min_ot_offset          # get pointer to ot entry at new minimum offset
 add_poly_g3_lim_ot_offset_6:
-    move    min_ot_offset, $zero             # limit to 0
+    addu    min_ot_offset, $zero, $zero      # limit to 0
     addu    $t6, $a1, min_ot_offset          # get pointer to ot entry at limited minimum offset
 add_poly_g3_6:
     lw      $sp, 0($t6)                      # get ot entry currently at min offset
-    and     $fp, prim, $gp                   # select lower 3 bytes of prim pointer
+    li      $fp, 0xFFFFFF
+    and     $fp, prim, $fp                   # select lower 3 bytes of prim pointer
     sw      $fp, 0($t6)                      # replace entry at min offset with the selected bytes
-    lui     $ra, 0x600                       # load len for the POLY_G3
-    or      $sp, $ra                         # or with the replaced entry (thereby forming a link)
+    lui     $fp, 0x600                       # load len for the POLY_G3
+    or      $sp, $fp                         # or with the replaced entry (thereby forming a link)
     sw      $sp, 0($t3)                      # store it as the tag for the POLY_G3 prim
     addiu   prim, 0x1C                       # add sizeof(POLY_G3) for next free location in primmem
 transform_worlds_loop_test_6:
     addiu   i_poly_id, -1                    # decrement poly_id iterator (index-based)
-    bnez    i_poly_id transform_worlds_loop_6 # continue while nonzero
+    bnez    i_poly_id, transform_worlds_loop_6 # continue while nonzero
     lhu     $at, 0(p_poly_id)                # get the next poly id
     nop
 transform_worlds_end_6:
-    lw      $sp, 0x1F800034
+    lui     $at, 0x1F80
+    lw      $sp, 0x34($at)
     nop
     lw      $at, arg_10($sp)
     nop
@@ -5223,6 +5534,7 @@ transform_worlds_end_6:
 # a0 (in, zone_dimensions*) = zone dimensions item
 # a1 (in, bound*) = test bound
 # a2 (in, zone_query*) = query (incl results)
+# a3 (in) = number of existing query results
 #
 # returns the number of query results
 #
@@ -5284,18 +5596,18 @@ max_depth_z = $s5
     subu    nodes_w, $s6
     subu    nodes_h, $t0
     subu    nodes_d, $t1                     # nodes_dim = bound.p2 - bound.p1
-    addiu   result_count, 2                  # first 2 words
+    addiu   $a3, 2                           # first 2 words
     bgez    $zero, query_octree_test
     move    level, $zero                     # start at level 0
 query_octree_ret:
-    move    $v0, $a3                         # return count of query results
+    addu    $v0, $a3, $zero                  # return count of query results
     sload
     jr      $ra
     nop
 # ---------------------------------------------------------------------------
 query_octree_test:
 query_octree_test_empty:
-    move    $ra, $v1
+    addu    $ra, $v1, $zero
     andi    $a1, $ra, 0xFFFF                 # $a1 = dim.octree.root & 0xFFFF
     beqz    $a1, query_octree_empty          # if node is 0 then empty; goto empty
 query_octree_test_leaf:
@@ -5310,7 +5622,8 @@ query_octree_nonleaf:
     sll     $v1, 2                           # $v1 = ((level < max_depth_z) << 2)
     or      $v0, $v1                         # $v0 = ((level < max_depth_z) << 2) | ((level < max_depth_y) << 1) | (level < max_depth_x)
     addiu   $v0, -1                          # map values 1-8 => 0-7 ($v0 cannot be 0 before this line)
-    li      $at, query_octree_jumptable
+    lui     $at, %hi(query_octree_nonleaf_jumptable)
+    addiu   $at, $at, %lo(query_octree_nonleaf_jumptable)
     sll     $v0, 3                           # multiply index $v0 by 8 bytes, (i.e. 2 instructions)
     addu    $at, $v0                         # add to jumptable start address to get pointer to corresponding branch instruction
     jr      $at                              # jump to the branch instruction
@@ -5333,7 +5646,8 @@ query_octree_nonleaf_jumptable:
     nop
 query_octree_ret_prev:
 query_octree_empty:
-    li      $v0, query_octree_empty_jumptable_1
+    lui     $v0, %hi(query_octree_empty_jumptable_1)
+    addiu   $v0, $v0, %lo(query_octree_empty_jumptable_1)
     sll     $at, level, 3                    # multiply level by 8 bytes, (i.e. 2 instructions)
     addu    $v0, $at                         # add to jumptable start address to get pointer to corresponding branch instruction
     srl     $at, $ra, 24                     # shift down upper byte of $ra to restore previous iterator value, multiplied by 8
@@ -5343,20 +5657,21 @@ query_octree_empty_jumptable_1:
     bgez    $zero, query_octree_ret          # return
     nop
     bgez    $zero, query_octree_empty_2
-    move    $ra, $s7                         # restore parent iterator and node at level 1
+    addu    $ra, $s7, $zero                  # restore parent iterator and node at level 1
     bgez    $zero, query_octree_empty_2
-    move    $ra, $t8                         # restore parent iterator and node at level 2
+    addu    $ra, $t8, $zero                  # restore parent iterator and node at level 2
     bgez    $zero, query_octree_empty_2
-    move    $ra, $t9                         # restore parent iterator and node at level 3
+    addu    $ra, $t9, $zero                  # restore parent iterator and node at level 3
     bgez    $zero, query_octree_empty_2
-    move    $ra, $gp                         # restore parent iterator and node at level 4
+    addu    $ra, $gp, $zero                  # restore parent iterator and node at level 4
     bgez    $zero, query_octree_empty_2
-    move    $ra, $sp                         # restore parent iterator and node at level 5
+    addu    $ra, $sp, $zero                  # restore parent iterator and node at level 5
     bgez    $zero, query_octree_empty_2
-    move    $ra, $s6                         # restore parent iterator and node at level 6
-    move    $ra, $t0                         # restore parent iterator and node at level 7
+    addu    $ra, $s6, $zero                  # restore parent iterator and node at level 6
+    addu    $ra, $t0, $zero                  # restore parent iterator and node at level 7
 query_octree_empty_2:
-    li      $v0, query_octree_empty_jumptable_2
+    lui     $v0, %hi(query_octree_empty_jumptable_2)
+    addiu   $v0, $v0, %lo(query_octree_empty_jumptable_2)
     addu    $at, $v0                         # add restored iterator value multiplied by 8 bytes/2 instructions to below
                                              # jumptable start address to get a pointer to the branch instruction
                                              # which will restore control to the next test in succession to
@@ -5367,15 +5682,15 @@ query_octree_empty_2:
 query_octree_empty_jumptable_2:
     bgez    $zero, query_octree_nonleaf_test_2_001
     addu    $a1, $a0
-    bgez    $zero, query_octree_nonleaf_test_001_end
+    bgez    $zero, query_octree_nonleaf_001_end
     addu    $a1, $a0
     bgez    $zero, query_octree_nonleaf_test_4_010
     addu    $a1, $a0
-    bgez    $zero, query_octree_nonleaf_test_010_end
+    bgez    $zero, query_octree_nonleaf_010_end
     addu    $a1, $a0
     bgez    $zero, query_octree_nonleaf_test_6_100
     addu    $a1, $a0
-    bgez    $zero, query_octree_nonleaf_test_100_end
+    bgez    $zero, query_octree_nonleaf_100_end
     addu    $a1, $a0
     bgez    $zero, query_octree_nonleaf_test_8_011
     addu    $a1, $a0
@@ -5418,7 +5733,8 @@ query_octree_empty_jumptable_2:
     bgez    $zero, query_octree_nonleaf_res_26_111
     addu    $a1, $a0
 query_octree_recurse:
-    li      $at, query_octree_recurse_jumptable
+    lui     $at, %hi(query_octree_recurse_jumptable)
+    addiu   $at, $at, %lo(query_octree_recurse_jumptable)
     sll     $v0, level, 3                    # calculate offset of instructions which will save parent iterator and node
                                              # for current level and jump to next level
     addu    $at, $v0                         # get pointer to the instructions
@@ -5427,31 +5743,31 @@ query_octree_recurse:
 # ---------------------------------------------------------------------------
 query_octree_recurse_jumptable:
     bgez    $zero, query_octree_test         # query at next level
-    move    $s7, $ra                         # save parent iterator and node for level 0
+    addu    $s7, $ra, $zero                  # save parent iterator and node for level 0
     bgez    $zero, query_octree_test         # ...
-    move    $t8, $ra                         # save parent iterator and node for level 1
+    addu    $t8, $ra, $zero                  # save parent iterator and node for level 1
     bgez    $zero, query_octree_test         # ...
-    move    $t9, $ra                         # save parent iterator and node for level 2
+    addu    $t9, $ra, $zero                  # save parent iterator and node for level 2
     bgez    $zero, query_octree_test         # ...
-    move    $gp, $ra                         # save parent iterator and node for level 3
+    addu    $gp, $ra, $zero                  # save parent iterator and node for level 3
     bgez    $zero, query_octree_test         # ...
-    move    $sp, $ra                         # save parent iterator and node for level 4
+    addu    $sp, $ra, $zero                  # save parent iterator and node for level 4
     bgez    $zero, query_octree_test
-    move    $s6, $ra                         # save parent iterator and node for level 5
+    addu    $s6, $ra, $zero                  # save parent iterator and node for level 5
     bgez    $zero, query_octree_test
-    move    $t0, $ra                         # save parent iterator and node for level 6
+    addu    $t0, $ra, $zero                  # save parent iterator and node for level 6
 query_octree_recurse_limit:
     break   1                                # break at level 7
     bgez    $zero, query_octree_recurse_limit
 query_octree_nonleaf_001:                    # rect = relative rect of the current bound from the test bound
 query_octree_nonleaf_test_1_001:             # change current rect to rect for left child
     srl     rect_w, 1                        # halve the width
-    addu    $at, rect_w, rect_x              # get x location of the right face (i.e. mid-plane of the now parent rect)
+    addu    $at, rect_x, rect_w              # get x location of the right face (i.e. mid-plane of the now parent rect)
     slt     $at, $zero
-    bnez    $at, query_octree_nonleaf_test_2_001: # if negative, left face of test bound (and test bound itself),
+    bnez    $at, query_octree_nonleaf_test_2_001 # if negative, left face of test bound (and test bound itself),
                                              # cannot intersect with current (left) rect; so skip recursion in left half
 query_octree_nonleaf_1_001:                  # else recurse in left half:
-    li      $v1, 0                           # set current iterator value * 8 (this is test 1-1=0, 0*8=0)
+    ori     $v1, $zero, 0                    # set current iterator value * 8 (this is test 1-1=0, 0*8=0)
     lhu     $at, 0($a1)                      # get left child node
     bgez    $zero, query_octree_recurse      # recurse
     or      $v1, $at                         # store iterator value * 8 in upper byte of $v1, with child node
@@ -5493,7 +5809,7 @@ query_octree_nonleaf_4_010:                  # else recurse in bottom half:
     or      $v1, $at                         # store iterator value * 8 in upper byte of $v1, with child node
 query_octree_nonleaf_010_end:
     subu    rect_y, rect_h                   # restore parent rect location
-    bgez    $zero, loc_80037F0C              # return to previous level
+    bgez    $zero, query_octree_ret_prev     # return to previous level
     sll     rect_h, 1                        # restore parent rect dimensions
 query_octree_nonleaf_100:
 query_octree_nonleaf_test_5_100:
@@ -5519,7 +5835,7 @@ query_octree_nonleaf_6_100:                  # else recurse in back half:
     or      $v1, $at                         # store iterator value * 8 in upper byte of $v1, with child node
 query_octree_nonleaf_100_end:
     subu    rect_z, rect_d                   # restore parent rect location
-    bgez    $zero, loc_80037F0C              # return to previous level
+    bgez    $zero, query_octree_ret_prev     # return to previous level
     sll     rect_d, 1                        # restore parent rect dimensions
 query_octree_nonleaf_011:
 query_octree_nonleaf_test_l_011:
@@ -5534,7 +5850,7 @@ query_octree_nonleaf_l_011:                  # else set a bit indicating potenti
     lui     $v1, 1
     or      $ra, $v1
 query_octree_nonleaf_test_r_011:
-    bnez    $at, query_octree_nonleaf_test_9_011 # if x loc of mid-yz-plane of parent rect greater than width of test bound,
+    bnez    $at, query_octree_nonleaf_test_t_011 # if x loc of mid-yz-plane of parent rect greater than width of test bound,
                                              # right face of test bound (and test bound itself)
                                              # cannot intersect with right half of parent rect; so skip the next block
     addu    $at, rect_y, rect_h              #   (also get y location of mid-xz-plane of parent rect)
@@ -5592,7 +5908,7 @@ query_octree_nonleaf_res_9_011:
 query_octree_nonleaf_test_10_011:
     lui     $at, 0xA                         # load mask for testing bits 2 and 4, i.e. potential intersection with lower-right quadrant of parent rect
     and     $v0, $at, $ra                    # apply mask
-    bne     $at, $v0, query_octree_nonleaf_010_end # if no intersection, skip recursion in lower-right quadrant
+    bne     $at, $v0, query_octree_nonleaf_011_end # if no intersection, skip recursion in lower-right quadrant
 query_octree_nonleaf_10_011:                 # else recurse in lower-right quadrant
     lui     $v1, 0x4800                      # set current iterator value * 8 (this is test 10-1=9, 9*8=0x48)
     lhu     $at, 6($a1)                      # get lower-right child node
@@ -5701,7 +6017,7 @@ query_octree_nonleaf_test_t_110:
     slt     $v0, $at, $zero
     bnez    $v0, query_octree_nonleaf_test_b_110 # if negative, top face of test bound (and test bound itself)
                                              # cannot intersect with top half of parent rect; so skip the next block
-    slt     $at, nodes_w, $at                #   (also compare y loc of mid-xz-plane of parent rect with height of test bound)
+    slt     $at, nodes_h, $at                #   (also compare y loc of mid-xz-plane of parent rect with height of test bound)
 query_octree_nonleaf_t_110:                  # else set a bit indicating potential intersection with top half of parent rect
     lui     $v1, 4
     or      $ra, $v1
@@ -5792,7 +6108,7 @@ query_octree_nonleaf_l_111:                  # else set a bit indicating potenti
     lui     $v1, 1
     or      $ra, $v1
 query_octree_nonleaf_test_r_111:
-    bnez    $at, query_octree_nonleaf_test_f_111 # if x loc of mid-yz-plane of parent rect greater than width of test bound,
+    bnez    $at, query_octree_nonleaf_test_t_111 # if x loc of mid-yz-plane of parent rect greater than width of test bound,
                                              # right face of test bound (and test bound itself)
                                              # cannot intersect with right half of parent rect; so skip the next block
     addu    $at, rect_y, rect_h              #   (also get y location of mid-xz-plane of parent rect)
@@ -5804,7 +6120,7 @@ query_octree_nonleaf_test_t_111:
     bnez    $v0, query_octree_nonleaf_test_b_111 # if negative, top face of test bound (and test bound itself)
                                              # cannot intersect with top half of parent rect; so skip the next block
     slt     $at, nodes_h, $at                #   (also compare y loc of mid-xz-plane of parent rect with height of test bound)
-query_octree_nonleaf_t_110:                  # else set a bit indicating potential intersection with top half of parent rect
+query_octree_nonleaf_t_111:                  # else set a bit indicating potential intersection with top half of parent rect
     lui     $v1, 4
     or      $ra, $v1
 query_octree_nonleaf_test_b_111:
@@ -5820,11 +6136,11 @@ query_octree_nonleaf_test_f_111:
     bnez    $v0, query_octree_nonleaf_test_bk_111 # if negative, front face of test bound (and test bound itself)
                                              # cannot intersect with front half of parent rect; so skip the next block
     slt     $at, nodes_d, $at                #   (also compare z loc of mid-xy-plane of parent rect with depth of test bound)
-query_octree_nonleaf_b_111:                  # else set a bit indicating potential intersection with front half of parent rect
+query_octree_nonleaf_f_111:                  # else set a bit indicating potential intersection with front half of parent rect
     lui     $v1, 0x10
     or      $ra, $v1
 query_octree_nonleaf_test_bk_111:
-    bnez    $at, query_octree_nonleaf_test_15_111 # if z loc of mid-xy-plane of parent rect greater than depth of test bound,
+    bnez    $at, query_octree_nonleaf_test_19_111 # if z loc of mid-xy-plane of parent rect greater than depth of test bound,
                                              # back face of test bound (and test bound itself)
                                              # cannot intersect with back half of parent rect; so skip the next block
     lui     $at, 0x15                        #  (also load mask for testing bits 1, 3, and 5,
@@ -5885,6 +6201,7 @@ query_octree_nonleaf_res_22_111:
 query_octree_nonleaf_test_23_111:
     lui     $at, 0x16                        # load mask for testing bits 2, 3, and 5 i.e. potential intersection
                                              # with upper-right-front octant of parent rect
+    and     $v0, $at, $ra                    # apply mask
     bne     $at, $v0, query_octree_nonleaf_test_24_111 # if no intersection, skip recursion in upper-right-front octant
 query_octree_nonleaf_23_111:                 # else recurse in upper-right-front octant
     lui     $v1, 0xB000                      # set current iterator value * 8 (this is test 23-1=22, 22*8=0xB0)
@@ -5902,7 +6219,7 @@ query_octree_nonleaf_test_24_111:
 query_octree_nonleaf_24_111:                 # else recurse in upper-right-back
     lui     $v1, 0xB800                      # set current iterator value * 8 (this is test 24-1=23, 19*8=0xB8)
     lhu     $at, 0xA($a1)                    # get upper-right-back child node
-    addu    rect_x, rect_W
+    addu    rect_x, rect_w
     addu    rect_z, rect_d                   # change cur rect to rect for upper-right-back child [of parent rect]
     bgez    $zero, query_octree_recurse      # recurse
     or      $v1, $at                         # store iterator value * 8 in upper byte of $v1, with child node
@@ -6020,7 +6337,7 @@ plot_zone_walls_result_test:
     and     $t1, $at, $v1                    # $t1 = result->value or result->is_node
     beq     $t1, $v1, plot_zone_walls_ret    # return if result->value is a null node
     nop
-    bnez    $t1, loc_80038700                # if (result->is_node) then goto node case
+    bnez    $t1, plot_zone_walls_result_is_node # if (result->is_node) then goto node case
     nop
 plot_zone_walls_result_is_rect:              # else result is a rect; let result_rect = (zone_query_result_rect*)result
     srl     zone_w, $at, 16
@@ -6132,8 +6449,8 @@ plot_zone_walls_do_plot:
 plot_zone_walls_do_plot_2:                   # plot circles along the edges of nbound in 8 bitmap index unit increments
 ix = nbound_p1_x
 iz = nbound_p1_z
-    move    $t7, nbound_p1_x
-    move    $s2, nbound_p1_z                 # temporarily preserve current nbound.p1.x, nbound.p1.z in $t7,$s2
+    addu    $t7, nbound_p1_x, $zero
+    addu    $s2, nbound_p1_z, $zero          # temporarily preserve current nbound.p1.x, nbound.p1.z in $t7,$s2
 plot_zone_walls_test_z1_gtn32:
     li      $a2, -32
     slt     $at, $a2, nbound_p1_z
@@ -6150,14 +6467,14 @@ plot_zone_walls_test_ix_lt32_1:
     beqz    $at, plot_zone_walls_test_x2     # break when ix >= 32
     slt     $at, ix, nbound_p2_x
     beqz    $at, plot_zone_walls_test_x2     # or [break] when ix >= nbound_p2_x
-    move    $v1, ix
+    addu    $v1, ix, $zero
     jal     RPlotWall                        # else plot a wall at (ix, nbound.p1.z)
-    move    $a3, nbound_p1_z
+    addu    $a3, nbound_p1_z, $zero
 plot_zone_walls_loop_1_continue:
     bgez    $zero, plot_zone_walls_loop_1    # continue looping
     addiu   ix, 8                            # step iterator ix by 8
 plot_zone_walls_test_x2:
-    move    ix, nbound_p2_x
+    addu    ix, nbound_p2_x, $zero
 plot_zone_walls_test_x2_gtn32_2:
     slt     $at, $a2, ix
     beqz    $at, plot_zone_walls_test_z2
@@ -6173,14 +6490,14 @@ plot_zone_walls_test_iz_lt32_1:
     beqz    $at, plot_zone_walls_test_z2     # break when iz >= 32
     slt     $at, iz, nbound_p2_z
     beqz    $at, plot_zone_walls_test_z2     # or [break] when iz >= nbound_p2_z
-    move    $v1, ix
+    addu    $v1, ix, $zero
     jal     RPlotWall                        # else plot a wall at (nbound.p1.x, iz)
-    move    $a3, iz
+    addu    $a3, iz, $zero
 plot_zone_walls_loop_2_continue:
     bgez    $zero, plot_zone_walls_loop_2    # continue looping
     addiu   iz, 8                            # step iterator iz by 8
 plot_zone_walls_test_z2:
-    move    iz, nbound_p2_z
+    addu    iz, nbound_p2_z, $zero
 plot_zone_walls_test_z2_gtn32_2:
     slt     $at, $a2, iz
     beqz    $at, plot_zone_walls_test_x1
@@ -6191,24 +6508,24 @@ plot_zone_walls_loop_3:                      # iterate from ix = min(nbound.p2.x
 plot_zone_walls_test_ix_lt32_2:
     slti    $at, ix, 32
     beqz    $at, plot_zone_walls_loop_3_continue # step ix by -8 while it is greater than 32 (move it to a valid index)
-plot_zone_walls_test_ix_lt32_2:
+plot_zone_walls_test_ix_gtn32_2:
     slt     $at, $a2, ix
     beqz    $at, plot_zone_walls_test_x1     # break when ix <= -32
     slt     $at, $t7, ix
     beqz    $at, plot_zone_walls_test_x1     # or [break] when ix <= nbound.p1.x
-    move    $v1, ix
+    addu    $v1, ix, $zero
     jal     RPlotWall                        # else plot a wall at (ix, nbound.p1.z)
-    move    $a3, iz
+    addu    $a3, iz, $zero
 plot_zone_walls_loop_3_continue:
     bgez    $zero, plot_zone_walls_loop_3    # continue looping
     addiu   ix, -8                           # step iterator ix by -8
 plot_zone_walls_test_x1:
-    move    ix, $t7                          # ix = preserved nbound.p1.x
+    addu    ix, $t7, $zero                   # ix = preserved nbound.p1.x
 plot_zone_walls_test_x1_lt32_2:
     slti    $at, ix, 32
     beqz    $at, plot_zone_walls_do_plot_3
 plot_zone_walls_test_x1_gtn32_1:
-    slti    $at, $a2, ix
+    slt     $at, $a2, ix
     beqz    $at, plot_zone_walls_do_plot_3
 plot_zone_walls_loop_4:                      # iterate from iz = min(nbound.p2.z, 32[+nbound.p2.z%8]) to max(nbound.p1.z, -32), step by -8
 plot_zone_walls_test_iz_lt32_2:
@@ -6219,12 +6536,12 @@ plot_zone_walls_test_iz_gtn32_2:
     beqz    $at, plot_zone_walls_do_plot_3   # break when iz <= -32
     slt     $at, $s2, iz                     # ($s2 = temporarily saved nbound.p1.z)
     beqz    $at, plot_zone_walls_do_plot_3   # or [break] when iz <= nbound.p1.x
-    move    $v1, ix
+    addu    $v1, ix, $zero
     jal     RPlotWall                        # else plot a wall at (nbound.p1.x, iz)
-    move    $a3, iz
+    addu    $a3, iz, $zero
 plot_zone_walls_loop_4_continue:
-    bgez    $zero, plot_zone_walls_loop_2    # continue looping
-    addiu   ix, -8                           # step iterator ix by -8
+    bgez    $zero, plot_zone_walls_loop_4    # continue looping
+    addiu   iz, -8                           # step iterator iz by -8
 plot_zone_walls_do_plot_3:
     li      $at, 0x1F8000E0
     lw      $a2, 0($at)
@@ -6256,7 +6573,7 @@ plot_wall_x_lt0_1:
                                              # $at (idx*4) = (((z+32)*2) + 0) * sizeof(uint32_t)
     addu    $t0, $at, $v0                    # $t0 = &scratch.wall_cache[idx]
     addiu   $v0, x, 32                       # $v0 = x+32
-    li      $at, 1
+    ori     $at, $zero, 1
     lw      $t1, 0($t0)                      # $t1 = scratch.wall_cache[idx]
     bgez    $zero, plot_wall_test_cache      # goto test bit in the wall cache
     sllv    $v0, $at, $v0                    # $v0 (bit) = 1 << (x+32); mask for (32-abs(x))'th bit
@@ -6266,7 +6583,7 @@ plot_wall_x_gteq0_1:
     addiu   $at, 4                           # z'th row from center, right set of 32 bits in row
                                              # $at (idx*4) = (((z+32)*2) + 1) * sizeof(uint32_t)
     addu    $t0, $at, $v0                    # $t0 = &scratch.wall_cache[idx]
-    li      $at, 1
+    ori     $at, $zero, 1
     lw      $t1, 0($t0)                      # $t1 = scratch.wall_cache[idx]
     sllv    $v0, $at, $v1                    # $v0 (bit) = 1 << x; mask for x'th bit
 plot_wall_test_cache:
@@ -6279,24 +6596,24 @@ plot_wall_do:                                # else, plot circle in wall bitmap 
                                              # scratch.wall_cache[idx] |= bit
 plot_wall_test_z_1:
     bgez    z, plot_wall_z_gteq0
-    move    $t1, $zero                       # $t1 (i, start) = 0
+    addu    $t1, $zero, $zero                # $t1 (i, start) = 0
 plot_wall_z_lt0:
     negu    $t1, z                           # $t1 (i, start) = -z
     bgez    $zero, plot_wall_test_z_2
-    li      $t2, 32                          # $t2 (end) = 32
+    ori     $t2, $zero, 32                   # $t2 (end) = 32
 plot_wall_z_gteq0:
-    li      $at, 32
+    ori     $at, $zero, 32
     subu    $t2, $at, z                      # $t2 (end) = 32-z
 plot_wall_test_z_2:
     bgez    z, plot_wall_do_2
     nop
 plot_wall_z_lt0_2:
-    move    z, $zero                         # z (i.e. idx) = 0 (else idx = z)
+    addu    z, $zero, $zero                  # z (i.e. idx) = 0 (else idx = z)
 plot_wall_do_2:
     li      $v0, 0x1F800100                  # get pointer to scratch wall bitmap
     sll     $at, z, 2                        # $at = z (idx) * sizeof(uint32_t)
 plot_wall_test_x_2:
-    bgez    x, plot_x_gteq0_loop_test        #
+    bgez    x, plot_wall_x_gteq0_loop_test   #
     addu    $t0, $at, $v0                    # $t0 (wall_bitmap_p) = &wall_bitmap[z];
 plot_wall_x_lt0_2:
     slt     $at, $t1, $t2
@@ -6309,7 +6626,7 @@ plot_wall_x_lt0_loop:
     addu    $at, $v0                         # $at = &scratch.circle_bitmap[i];
     lw      $at, 0($at)                      # $at (bits) = scratch.circle_bitmap[i];
     lw      $v0, 0($t0)                      # $v0 = wall_bitmap[z];
-    sllv    $at, $v1                         # $at = bits << x
+    sllv    $at, $at, $v1                    # $at = bits << x
     or      $at, $v0                         # $at = wall_bitmap[z] | (bits << x);
     sw      $at, 0($t0)                      # wall_bitmap[z] = wall_bitmap[z] | (bits << x)
     slt     $at, $t1, $t2
@@ -6323,7 +6640,7 @@ plot_wall_x_gteq0_loop:
     addu    $at, $v0                         # $at = &scratch.circle_bitmap[i];
     lw      $at, 0($at)                      # $at (bits) = scratch.circle_bitmap[i];
     lw      $v0, 0($t0)                      # $v0 = wall_bitmap[z]
-    srlv    $at, $v1                         # $at = bits >> x
+    srlv    $at, $at, $v1                    # $at = bits >> x
     or      $at, $v0                         # $at = wall_bitmap[z] | (bits >> x)
     sw      $at, 0($t0)                      # wall_bitmap[z] = wall_bitmap[z] | (bits >> x)
     addiu   $t0, 4                           # wall_bitmap_p++; (i.e. z++)
@@ -6388,7 +6705,7 @@ arg_1C = 0x1C
     lw      $t0, arg_14($sp)                 # get summary results pointer arg
     lw      $v0, arg_18($sp)                 # get default y result value arg
     lw      $t1, arg_1C($sp)                 # get callback function pointer arg
-    move    result, $a1
+    addu    result, $a1, $zero
     lw      $sp, 0($a2)
     lw      $fp, 4($a2)
     lw      $ra, 8($a2)                      # $sp,$fp,$ra = nodes_bound.p1
@@ -6403,14 +6720,14 @@ arg_1C = 0x1C
     sw      $t1, 4($at)                      # preserve callback function pointer arg in scratch
     sw      $t0, 8($at)                      # preserve summary results pointer arg in scratch
 type = $t0
-count_y2_t0 = $a2
+count_t0 = $a2
 sum_y2_t0 = $a3
-# count_tn0 = $at
-sum_y2_tn0 = $t1
-    move    sum_y2_t0, $zero                 # initialize running sum of y2 values for type 0 nodes
-    move    count_t0, $zero                  # initialize count of type 0 nodes
-    move    sum_y2_tn0, $zero                # initialize running sum of y2 values for non-type 0 nodes
-    move    count_tn0, $zero                 # initialize count of non-type 0 nodes
+count_tn0 = $t1
+sum_y2_tn0 = $at
+    addu    sum_y2_t0, $zero, $zero          # initialize running sum of y2 values for type 0 nodes
+    addu    count_t0, $zero, $zero           # initialize count of type 0 nodes
+    addu    sum_y2_tn0, $zero, $zero         # initialize running sum of y2 values for non-type 0 nodes
+    addu    count_tn0, $zero, $zero          # initialize count of non-type 0 nodes
 find_floor_loop:
 find_floor_result_test:
     lw      $a0, 0(result)                   # $a0 = (result->x << 16) | result->is_node
@@ -6498,9 +6815,9 @@ find_floor_test_collider_intersects_node_2:  # skip this node if collider bound 
     slt     $a0, nbound_p2_z, cbound_p1_z
     bnez    $a0, find_floor_continue
 find_floor_collider_intersects_node:
-    li      $a0, 6
+    ori     $a0, $zero, 6
     beq     type, $a0, find_floor_case_0     # if type == 3, goto case 0
-    li      $a0, 8
+    ori     $a0, $zero, 8
     beq     type, $a0, find_floor_case_0     # if type == 4, goto case 0
     andi    $a0, $a1, 0x3F0
     beqz    $a0, find_floor_case_1           # if subtype == 0, goto case 1
@@ -6529,6 +6846,7 @@ find_floor_case_0:                           # else, type==3 || type==4 || (subt
     lw      $a0, 8($a0)                      # restore obj arg as arg 1
     jalr    $v0                              # call the function
     nop
+find_floor_callback_return:
     li      $at, 0x1F800070                  # get pointer to temp scratch location
     lw      $v1, 0($at)
     lw      $a1, 4($at)
@@ -6572,14 +6890,14 @@ find_floor_test_count_type_0:
     beqz    count_t0, find_floor_test_count_type_neq0 # skip computing avg y2 for type 0 nodes if count is 0
     sw      $t2, 4($a0)                      # ...and instead store default value in summary results
 find_floor_avg_y2_type_0:
-    div     $a3, $a2
+    div     $zero, $a3, $a2
     mflo    $v0
     sw      $v0, 4($a0)                      # else compute and store avg in summary results (running sum/count = $a3/$a2)
 find_floor_test_count_type_neq0:
-    beqz    $t1, loc_80038DAC                # skip computing avg y2 for type != 0 nodes if count is 0
+    beqz    $t1, find_floor_ret              # skip computing avg y2 for type != 0 nodes if count is 0
     sw      $t2, 8($a0)                      # ...and instead store default value in summary results
 find_floor_avg_y2_type_neq0:
-    div     $at, $t1
+    div     $zero, $at, $t1
     mflo    $v0
     sw      $v0, 8($a0)                      # else compute and store avg in summary results (running sum/count = $at/$t1)
 find_floor_ret:
@@ -6603,6 +6921,7 @@ find_floor_ret:
 #
 RFindCeilY:
 result = $a1
+level = $gp
 nbound_p1_x = $t3
 nbound_p1_y = $t4
 nbound_p1_z = $t5
@@ -6638,14 +6957,14 @@ arg_18 = 0x18
     lw      cbound_p2_x, 0xC($a3)
     lw      cbound_p2_y, 0x10($a3)
     lw      cbound_p2_z, 0x14($a3)           # cbound = *collider_bound
-count_y2_t0 = $a2
-sum_y2_t0 = $a3
-    move    sum_y2, $zero                    # initialize running sum of y2 values for found nodes
-    move    count, $zero                     # initialize count of found nodes
+count = $a2
+sum_y1 = $a3
+    addu    sum_y1, $zero, $zero             # initialize running sum of y1 values for found nodes
+    addu    count, $zero, $zero              # initialize count of found nodes
     addiu   type_a, -1
     sll     type_a, 1                        # shift type_a up as the type bits of a node
     addiu   type_b, -1
-    sll     type_a, 1                        # shift type_b up as the type bits of a node
+    sll     type_b, 1                        # shift type_b up as the type bits of a node
 find_ceil_loop:
 find_ceil_result_test:
     lw      $at, 0(result)                   # $at = (result->x << 16) | result->is_node
@@ -6683,7 +7002,7 @@ find_ceil_test_type_b:
     nop
 find_ceil_type_ab:
     andi    $gp, $at, 7                      # level = result->level
-    srl     nbound_p1_x, $a0, 16             # nbound.p1.x = result->x
+    srl     nbound_p1_x, $at, 16             # nbound.p1.x = result->x
     andi    nbound_p1_y, $v0, 0xFFFF         # nbound.p1.y = result->y
     srl     nbound_p1_z, $v0, 16             # nbound.p1.z = result->z
     sll     nbound_p1_x, 16                  # shift up sign bit
@@ -6695,7 +7014,7 @@ find_ceil_type_ab:
     addu    nbound_p1_x, $sp, nbound_p1_x
     addu    nbound_p1_y, $fp, nbound_p1_y
     addu    nbound_p1_z, $ra, nbound_p1_z    # n_bound.p1 = (nodes_bound << 4) + nbound (convert local bound to absolute bound)
-    move    $v0, nbound_p1_y                 # ***preserve y1 value
+    addu    $v0, nbound_p1_y, $zero          # ***preserve y1 value
 find_ceil_test_collider_intersects_node:     # skip this node if the collider bound is entirely above, left of, or behind the node bound
     slt     $at, cbound_p2_x, nbound_p1_x
     bnez    $at, find_ceil_continue          # skip if collider_bound.p2.x < n_bound.p1.x
@@ -6740,6 +7059,7 @@ find_ceil_test_collider_intersects_node_2:   # skip this node if collider bound 
     bnez    $at, find_ceil_continue
     slt     $at, nbound_p2_z, cbound_p1_z
     bnez    $at, find_ceil_continue
+    nop
 find_ceil_collider_intersects_node:
     addiu   count, 1                         # increment number of nodes found that have passed the test
     addu    sum_y1, $v0                      # also add to running sum of y1 values of such nodes
@@ -6752,13 +7072,13 @@ find_ceil_test_count:
     nop
 find_ceil_count_gt0:
 find_ceil_avg_y1:
-    div     sum_y1, count
+    div     $zero, sum_y1, count
     mflo    $v0                              # else compute and return avg (running sum/count)
     sload
     jr      $ra
     nop
 find_ceil_count_eq_0:
-    move    $v0, default_y                   # return default y result value
+    addu    $v0, default_y, $zero            # return default y result value
     sload
     jr      $ra
     nop
@@ -6836,10 +7156,14 @@ using these equalities.
 #
 # a0 = 12-bit angle
 #
+RSin:
 sin:
-    li      $v1, sin_table
-    msin    sin, $v1, $a0, $v0
+    lui     $v1, %hi(sin_table)
+    addiu   $v1, $v1, %lo(sin_table)
+    andi    $a0, $a0, 0xFFF
+    msin    sin, $v1, $v0, $a0
     jr      $ra
+    nop
 
 #
 # non-inline version of cos
@@ -6848,10 +7172,14 @@ sin:
 #
 # a0 = 12-bit angle
 #
+RCos:
 cos:
-    li      $v1, sin_table
-    mcos    cos, $v1, $a0, $v0
+    lui     $v1, %hi(sin_table)
+    addiu   $v1, $v1, %lo(sin_table)
+    andi    $a0, $a0, 0xFFF
+    mcos    cos, $v1, $v0, $a0
     jr      $ra
+    nop
 
 #
 # Calculate the rotation matrix to use for object geometry transformation
@@ -6894,7 +7222,8 @@ rot_y = $sp
 rot_x = $fp
 rot_z = $gp
     ssave
-    li      $v1, sin_table                   # load pointer to sin table
+    lui     $v1, %hi(sin_table)              # load pointer to sin table
+    addiu   $v1, $v1, %lo(sin_table)
     lw      rot_z, 0x14($a2)
     lw      rot_x, 0x10($a2)
     lw      rot_y, 0xC($a2)                  # rot = *vectors->rot
@@ -7105,9 +7434,9 @@ sin_x = $s0
 # GTE IR1 = [m_rot2_31]
 # GTE IR2 = [m_rot2_32]
 # GTE IR3 = [m_rot2_33]
-    move    $t1, $s3                         # $t1 = result_y[0]
+    addu    $t1, $s3, $zero                  # $t1 = result_y[0]
     cop2    0x49E012                         # rotate IR1-3 by R (MVMVA, rtir12)
-    move    $t3, $t2                         # $t3 = result_y[1]
+    addu    $t3, $t2, $zero                  # $t3 = result_y[1]
     mfc2    $t8, $9
     mfc2    $s6, $10
     mfc2    $t9, $11                         # $t8,$s6,$s9 = rotation result
@@ -7121,7 +7450,7 @@ sin_x = $s0
 # GTE IR1 = [m_rot2_11]
 # GTE IR2 = [m_rot2_12]
 # GTE IR3 = [m_rot2_13]
-    move    $t4, $s2                         # $t4 = result_y[2]
+    addu    $t4, $s2, $zero                  # $t4 = result_y[2]
     cop2    0x49E012                         # rotate IR1-3 by R (MVMVA, rtir12)
     sll     $s3, 2                           # $s3 = result_y[0] * 4
     mfc2    $s7, $9
@@ -7309,7 +7638,7 @@ sin_x = $s0
     lw      $v1, 0x2C($a3)                   # $v1 =     (colors->intensity.b << 16) |     colors->intensity.g
 calc_object_light_matrices_test_scale_x_lt0_2:
     sll     $s7, $t1, 16                     # shift up sign bit
-    beqz    $a0, calc_object_light_matrices_scale_x_gteq0_1
+    beqz    $a0, calc_object_light_matrices_scale_x_gteq0_2
     sra     $s7, 16                          # $s7 = colors->light_mat[0][0]
 calc_object_light_matrices_scale_x_lt0_2:
     negu    $s7, $s7                         # $s7 = -colors->light_mat[0][0]
@@ -7372,7 +7701,7 @@ calc_object_light_matrices_scale_x_gteq0_3:
 calc_object_light_matrices_test_scale_x_lt0_4:
     beqz    $a0, calc_object_light_matrices_scale_x_gteq0_4
     sra     $t8, 16                          # $t8 = colors->light_mat[2][0]
-calc_object_light_matrices_scale_x_lt0_4
+calc_object_light_matrices_scale_x_lt0_4:
     negu    $t8, $t8                         # $t8 = -colors->light_mat[2][0]
 calc_object_light_matrices_scale_x_gteq0_4:
     sra     $s6, $t5, 16                     # $s6 = colors->light_mat[2][1]
@@ -7462,7 +7791,8 @@ rot_y = $sp
 rot_x = $fp
 rot_z = $gp
     ssave
-    li      $v1, sin_table                   # load pointer to sin table
+    lui     $v1, %hi(sin_table)              # load pointer to sin table
+    addiu   $v1, $v1, %lo(sin_table)
     lw      rot_z, 0x14($a2)
     lw      rot_x, 0x10($a2)
     lw      rot_y, 0xC($a2)                  # rot = *vectors->rot
@@ -7472,12 +7802,12 @@ rot_z = $gp
     andi    rot_y, 0xFFF
     andi    rot_x, 0xFFF                     # rot = angle12(rot) [limit to 12 bit angle values]
 calc_object_light_matrices_b_sin:
-    msin    z1, $v1, $t5, $gp
-    msin    y1, $v1, $t6, $sp
-    msin    x1, $v1, $t7, $fp
-    mcos    z1, $v1, $t1, $gp
-    mcos    y1, $v1, $t2, $sp
-    mcos    x1, $v1, $t4, $fp
+    msin    z4, $v1, $t5, $gp
+    msin    y4, $v1, $t6, $sp
+    msin    x4, $v1, $t7, $fp
+    mcos    z4, $v1, $t1, $gp
+    mcos    y4, $v1, $t2, $sp
+    mcos    x4, $v1, $t4, $fp
 calc_object_light_matrices_b_start:
 # note that results of sin/cos are 12 bit fractional fixed point values
 # thus, multiplying 2 of these values will produce a 24 bit fractional
@@ -7673,9 +8003,9 @@ sin_x = $s0
 # GTE IR1 = [m_rot2_31]
 # GTE IR2 = [m_rot2_32]
 # GTE IR3 = [m_rot2_33]
-    move    $t1, $s3                         # $t1 = result_y[0]
+    addu    $t1, $s3, $zero                  # $t1 = result_y[0]
     cop2    0x49E012                         # rotate IR1-3 by R (MVMVA, rtir12)
-    move    $t3, $t2                         # $t3 = result_y[1]
+    addu    $t3, $t2, $zero                  # $t3 = result_y[1]
     mfc2    $t8, $9
     mfc2    $s6, $10
     mfc2    $t9, $11                         # $t8,$s6,$s9 = rotation result
@@ -7689,7 +8019,7 @@ sin_x = $s0
 # GTE IR1 = [m_rot2_11]
 # GTE IR2 = [m_rot2_12]
 # GTE IR3 = [m_rot2_13]
-    move    $t4, $s2                         # $t4 = result_y[2]
+    addu    $t4, $s2, $zero                  # $t4 = result_y[2]
     cop2    0x49E012                         # rotate IR1-3 by R (MVMVA, rtir12)
     sll     $s3, 2                           # $s3 = result_y[0] * 4
     mfc2    $s7, $9
@@ -7806,7 +8136,7 @@ calc_sprite_rot_matrix_flag_true:
     sra     $s1, 8                           # $s1 = (-vectors->trans.y >> 8)
     ctc2    $s0, $5                          # set GTE TRX = (vectors->trans.x >> 8)
     ctc2    $s1, $6                          # set GTE TRY = (-vectors->trans.y >> 8)
-    bgez    $zero, loc_8003A264
+    bgez    $zero, calc_sprite_rot_matrix_2
     ctc2    $v0, $7                          # set GTE TRZ = depth (argument)
 # GTE TRX = [vectors->trans.x >> 8]
 # GTE TRY = [-vectors->trans.y >> 8]
@@ -7840,7 +8170,7 @@ calc_sprite_rot_matrix_flag_false:
 calc_sprite_rot_matrix_test_depth:
     slt     $at, $v0, $s2
     beqz    $at, calc_sprite_rot_matrix_ret_0 # return 0 if depth >= TRZ
-    li      $at, 12000
+    ori     $at, $zero, 12000
     slt     $at, $s2
     bnez    $at, calc_sprite_rot_matrix_ret_0 # return 0 if depth >= 12000
     slt     $at, $t9, $s2
@@ -7867,26 +8197,26 @@ calc_sprite_rot_matrix_flag_false_2:
 calc_sprite_rot_matrix_test_camroty_ltn170:
     slti    $at, $s0, -170                   #
     bnez    $at, calc_sprite_rot_matrix_3    # if cam_rot.y < -170, then skip
-    li      $at, 170                         # and set $at = 170
+    ori     $at, $zero, 170                  # and set $at = 170
 calc_sprite_rot_matrix_test_ncamroty_ltn170:
     slti    $at, $s3, -170
     bnez    $at, calc_sprite_rot_matrix_3    # else if cam_rot.y > 170, then skip
-    li      $at, -170                        # and set $at = -170
+    addi    $at, $zero, -170                 # and set $at = -170
 calc_sprite_rot_matrix_camroty_bt_n170_170:
-    move    $at, $s3                         # else set $at = -cam_rot.y
+    addu    $at, $s3, $zero                  # else set $at = -cam_rot.y
 calc_sprite_rot_matrix_3:
     addu    $sp, $at, $sp                    # $sp = vectors->rot.y - limit(cam_rot.y, -170, 170)]
     negu    $s3, $s1                         # $s3 = -((cam_rot.x << 21) >> 21)
 calc_sprite_rot_matrix_test_camrotx_ltn170:
     slti    $at, $s1, -170
-    bnez    $at, loc_8003A2DC                # if cam_rot.x < -170, then skip
-    li      $at, 170                         # and set $at = 170
-calc_sprite_rot_matrix_test_ncamrotx_ltn170
+    bnez    $at, calc_sprite_rot_matrix_4    # if cam_rot.x < -170, then skip
+    ori     $at, $zero, 170                  # and set $at = 170
+calc_sprite_rot_matrix_test_ncamrotx_ltn170:
     slti    $at, $s3, -170
-    bnez    $at, loc_8003A2DC                # if cam_rot.x > 170, then skip
-    li      $at, -170                        # and set $at = -170
-calc_sprite_rot_matrix_camroty_bt_n170_170
-    move    $at, $s3                         # else set $at = -cam_rot.x
+    bnez    $at, calc_sprite_rot_matrix_4    # if cam_rot.x > 170, then skip
+    addi    $at, $zero, -170                 # and set $at = -170
+calc_sprite_rot_matrix_camrotx_bt_n170_170:
+    addu    $at, $s3, $zero                  # else set $at = -cam_rot.x
 calc_sprite_rot_matrix_4:
     addu    $fp, $at, $fp                    # $fp = vectors->rot.x - limit(cam_rot.x, -170, 170)
     subu    $gp, $s2                         # $gp = vectors->rot.z - cam_rot.z
@@ -7894,7 +8224,8 @@ calc_sprite_rot_matrix_flag_true_2:
     andi    $fp, 0xFFF
     andi    $sp, 0xFFF
     andi    $gp, 0xFFF                       # $fp,$gp,$sp = angle12($fp,$gp,$sp)
-    li      $v1, sin_table                   # load sine table pointer
+    lui     $v1, %hi(sin_table)              # load sine table pointer
+    addiu   $v1, $v1, %lo(sin_table)
     msin    z3, $v1, $t6, $gp
     msin    y3, $v1, $t5, $sp
     msin    x3, $v1, $t7, $fp
@@ -7983,9 +8314,9 @@ sin_x = $t7
     lw      $t2, 0x18($a0)
     lw      $t3, 0x1C($a0)
     lw      $t4, 0x20($a0)                   # $t2-$t4 = vectors->scale
-    srav    $t2, $a3
-    srav    $t3, $a3
-    srav    $t4, $a3                         # $t2-$t4 = vectors->scale >> shrink
+    srav    $t2, $t2, $a3
+    srav    $t3, $t3, $a3
+    srav    $t4, $t4, $a3                    # $t2-$t4 = vectors->scale >> shrink
 # let scale = (vectors->scale >> shrink)
     ctc2    $t2, $0                          # set GTE R11R12 = scale.x
     ctc2    $zero, $1                        # set GTE R13R21 = 0
@@ -8018,9 +8349,9 @@ sin_x = $t7
 # GTE IR1 = [cos(z)cos(x) - sin(z)sin(y)sin(x)]
 # GTE IR2 = [          -sin(z)cos(y)          ]
 # GTE IR3 = [cos(z)sin(x) + sin(z)sin(y)cos(x)]
-    move    $t0, $s3                         # $t0 = $s3
+    addu    $t0, $s3, $zero                  # $t0 = $s3
     cop2    0x49E012                         # rotate IR1-3 by R (MVMVA, rtir12)
-    move    $t1, $s0                         # $t1 = $s0
+    addu    $t1, $s0, $zero                  # $t1 = $s0
     mfc2    $s2, $9
     mfc2    $s7, $10
     mfc2    $s1, $11                         # $s2,$s7,$t1 = rotation result
@@ -8028,7 +8359,7 @@ sin_x = $t7
 # $s2,$s7,$s1 = scale * [          -sin(z)cos(y)          ]
 #                       [cos(z)sin(x) + sin(z)sin(y)cos(x)]
 # let r2 = $s2,$s7,$s1
-    move    $t2, $s4                         # $t2 = $s4
+    addu    $t2, $s4, $zero                  # $t2 = $s4
     sll     $s3, 2
     addu    $s3, $t0
     sra     $s3, 3
@@ -8066,7 +8397,7 @@ sin_x = $t7
 # ---------------------------------------------------------------------------
 calc_sprite_rot_matrix_ret_0:
     sload
-    move    $v0, $zero                       # return 0 (fail)
+    addu    $v0, $zero, $zero                # return 0 (fail)
     jr      $ra
     nop
 
@@ -8155,7 +8486,7 @@ create_poly_ft4_1:
     and     $at, $t4, $v1                    # select RGB values from texinfo word 1
     lui     $v1, 0x2C00                      # load code constant for POLY_FT4 primitives
     or      $at, $v1                         # or the primitive code constant with RGB values
-    li      $v1, 0x60  # '`'                 # load mask for selecting semi-trans mode
+    ori     $v1, $zero, 0x60  # '`'          # load mask for selecting semi-trans mode
     and     $v0, $t5, $v1                    # get bits 6 and 7 from texinfo word 1 (semi-trans mode), as bits 6 and 7
     beq     $v0, $v1, create_poly_ft4_2      # skip setting code bits for a semi-trans primitive if semi-trans bits == 3
     lw      $t3, 4($a1)                      # get texinfo word 2
@@ -8188,7 +8519,7 @@ create_poly_ft4_2:
     sll     $v1, $v0, 8                      # shift y_offs to upper byte of lower halfword
     srl     $v0, $t3, 10
     andi    $v0, 0xF8                        # get bits 14-18 from texinfo word 2 (offs_x) as bits 4-8
-    srlv    $v0, $a1                         # divide by 2^(color_mode) (as the value is stored * 2^(color_mode))
+    srlv    $v0, $v0, $a1                    # divide by 2^(color_mode) (as the value is stored * 2^(color_mode))
     or      $a1, $v0, $v1                    # or with the value with y_offs in upper byte
     srl     $v0, $t2, 16                     # shift down xy value for the second region point
     addu    $v0, $a1                         # add it to the or'ed x_offs/y_offs value (this produces uv for vert 2)

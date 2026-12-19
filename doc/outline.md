@@ -8,7 +8,7 @@ The tree omits descendant functions which do not contribute to the 'game flow'.
 - main - main.c
   - init - psx/init.c
     - CdInit - psx/cdr.c
-    - PadInit - pad.c
+    - PadSetup - pad.c
     - CardInit - psx/card.c
     - GpuInit - psx/gpu.c
     - CdReadFileSys - psx/cdr.c

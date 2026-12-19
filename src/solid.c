@@ -3,6 +3,9 @@
 #include "geom.h"
 #include "gool.h"
 #include "level.h"
+#ifdef PSX
+#include "psx/r3000a.h"
+#endif
 
 /* .data */
 const uint32_t circle_bitmap[32] = {
@@ -981,6 +984,7 @@ static void ZoneQueryOctreeR(
   vec *max_depth,
   zone_query_result *results,
   int *result_count,
+  int result_limit,
   int level) {
   uint16_t *children;
   zone_query_result *result;
@@ -990,7 +994,7 @@ static void ZoneQueryOctreeR(
 
   if (!node) { return; }
   if (node & 1) {
-    if (*result_count >= 512) { return; }
+    if (*result_count >= result_limit) { return; }
     result = &results[*result_count];
     result->node = node >> 1;
     result->level = level;
@@ -1023,7 +1027,7 @@ static void ZoneQueryOctreeR(
           subrect.y = j ? mid.y : n_rect.y;
           subrect.z = k ? mid.z : n_rect.z;
           ZoneQueryOctreeR(zone_rect, children[idx], subrect, z_rect, max_depth,
-            results, result_count, level+1);
+            results, result_count, result_limit, level+1);
         }
         idx++;
       }
@@ -1031,7 +1035,8 @@ static void ZoneQueryOctreeR(
   }
 }
 
-int ZoneQueryOctree(zone_rect *zone_rect, bound *bound, zone_query_results *results) {
+int ZoneQueryOctree(zone_rect *zone_rect, bound *bound,
+                    zone_query_results *results, int result_limit) {
   rect n_rect, t_rect;
   int result_count;
   vec max_depth;
@@ -1057,8 +1062,10 @@ int ZoneQueryOctree(zone_rect *zone_rect, bound *bound, zone_query_results *resu
   results->rect.max_depth_y = max_depth.y;
   results->rect.max_depth_z = max_depth.z;
   results->rect.zero = 0;
+  results->rect.unused = 0;
   result_count = 0;
-  ZoneQueryOctreeR(zone_rect, node, n_rect, &t_rect, &max_depth, results->r, &result_count, 0);
+  ZoneQueryOctreeR(zone_rect, node, n_rect, &t_rect, &max_depth, results->r,
+                   &result_count, result_limit, 0);
   return result_count+2;
 }
 
@@ -1292,11 +1299,11 @@ int FindCeilY(
     node = (result->node << 1) | 1;
     level = result->level;
     type = (node & 0xE) >> 1;
-    if (type != (type_a-1) && type != (type_b-1)) { continue; }
-    nbound.p1.x = (result->x << 4) + nodes_bound->p1.x;
-    nbound.p1.y = (result->y << 4) + nodes_bound->p1.y;
-    nbound.p1.z = (result->z << 4) + nodes_bound->p1.z;
+    nbound.p1.x = ((int32_t)result->x << 4) + nodes_bound->p1.x;
+    nbound.p1.y = ((int32_t)result->y << 4) + nodes_bound->p1.y;
+    nbound.p1.z = ((int32_t)result->z << 4) + nodes_bound->p1.z;
     ++result;
+    if (type != (type_a-1) && type != (type_b-1)) { continue; }
     if (collider_bound->p2.x < nbound.p1.x
       || collider_bound->p2.y < nbound.p1.y
       || collider_bound->p2.z < nbound.p1.z)
@@ -1306,7 +1313,7 @@ int FindCeilY(
     nbound.p2.z = nbound.p1.z + (int32_t)(zone_dim.d >> min(level, max_depth.z));
     if (nbound.p2.x < collider_bound->p1.x
       || nbound.p2.y < collider_bound->p1.y
-      || nbound.p2.z < collider_bound->p2.z)
+      || nbound.p2.z < collider_bound->p1.z)
       continue;
     count += 1;
     sum_y1 += nbound.p1.y;

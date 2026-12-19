@@ -1,6 +1,5 @@
 #include "tree.h"
 #include <string.h>
-//#include "mmalloc.h"
 
 tree_node_t *tree_node_next_ancestor(tree_node_t *node, tree_node_t *root) {
   while ((node=node->parent)) {
@@ -956,7 +955,7 @@ void tree_str_r(tree_node_t *root, list_t *columns, text_column *pcol, int level
     /* odd number of children and middle child? */
     if ((count % 2) && (i == (count/2))) {
       column = pcol; /* reuse the parent node's column */
-      column->w = max((size_t)column->w, strlen(it->data));
+      column->w = max(column->w, (int)strlen(it->data));
     }
     else {
       len = strlen(it->data);

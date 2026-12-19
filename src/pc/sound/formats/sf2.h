@@ -100,8 +100,8 @@ typedef enum {
 
 typedef enum {
   noController   = 0,
-  noteOnVel      = 1,
-  noteOnKeynum   = 2,
+  noteOnVel      = 2,
+  noteOnKeynum   = 3,
   polyPressure   = 10,
   chanPressure   = 13,
   pitchWheel     = 14,

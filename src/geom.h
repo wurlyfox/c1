@@ -647,7 +647,9 @@ typedef fvec2 fquad2_t[4];
 typedef dvec dquad_t[4];
 typedef dvec2 dquad2_t[4];
 
+#ifndef PSX
 typedef struct { vec p[4]; } quad;
+#endif
 typedef struct { vec16 p[4]; } quad16;
 typedef struct { vec8 p[4]; } quad8;
 typedef struct { vec2 p[4]; } quad2;
@@ -660,16 +662,24 @@ typedef struct { dvec2 p[4]; } dquad2;
 
 /* texture types */
 typedef struct { /* idx_x, idx_y, y_half stored twice to ease conversion to tpage id and clut id, respectively */
-  uint32_t:1;
-  uint32_t is_info:1;
-  uint32_t idx_x:2;
-  uint32_t idx_y:1;
-  uint32_t :2;
-  uint32_t y_half:1;
-  uint32_t idx_x2:2;
-  uint32_t :7;
-  uint32_t y_half2:1;
-  uint32_t idx_y2:1;
+  union {
+    struct {
+      uint32_t:1;
+      uint32_t is_info:1;
+      uint32_t idx_x:2;
+      uint32_t idx_y:1;
+      uint32_t :2;
+      uint32_t y_half:1;
+      uint32_t idx_x2:2;
+      uint32_t :7;
+      uint32_t y_half2:1;
+      uint32_t idx_y2:1;
+    };
+    struct {
+      uint32_t :8;
+      uint32_t clut_base:12; 
+    };
+  };
 } tpageinfo;
 
 typedef struct { /* primitive color information; clut_y would be here,  */

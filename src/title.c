@@ -119,6 +119,10 @@ static void TitleLoadScreen(eid_t *eid, int type) {
   zone_path *path;
   int i;
 
+#ifdef CFLAGS_PROTO_APR08
+  if (ISERRORCODE(NSProbeSafe(*eid)))
+    return;
+#endif
   paused = 0;
   pause_status = -1;
   GoolForEachObjectHandle(
@@ -268,11 +272,12 @@ int TitleLoading(lid_t lid, uint8_t *image_data, nsd *nsd) {
 #ifdef PSX
   rect216 rect;
   int32_t x, y;
+  uint16_t *palette, *dst;
+  uint8_t *src;
   int i,j,k,l;
 #else
   rect2 rect;
 #endif
-  /* uint16_t *palette, *src, *dst; */
   uint32_t w, h;
   uint8_t *buf;
 
@@ -291,21 +296,21 @@ int TitleLoading(lid_t lid, uint8_t *image_data, nsd *nsd) {
   DrawSync(0);
   for (i=0;i<2;i++) {
     palette = (uint16_t*)&image_data[0];
-    src = (uint16_t*)&image_data[512]; /* skip palette */
-    dst = (uint16_t*)buf;
+    src = &image_data[512]; /* skip palette */
     GpuFillDisplay();
-    x = context.c2_p->draw.clip.x - (w/2) - 256;
+    x = context.c2_p->draw.clip.x - (w/2) + 256;
     y = context.c2_p->draw.clip.y - (h/2) + 108;
-    for (j=0;j<h/8;j++) { /* load the image in w x 8 pixel blocks */
+    for (j=0;j<(int)h/8;j++) { /* load the image in w x 8 pixel blocks */
+      dst = (uint16_t*)buf;
       for (k=0;k<8;k++) {
-        for (l=0;l<w;l++)
+        for (l=0;l<(int)w;l++)
           *(dst++) = palette[*(src++)];
       }
       rect.x = x;
       rect.y = y;
       rect.w = w;
       rect.h = 8;
-      LoadImage((RECT*)&rec, buf);
+      LoadImage((RECT*)&rect, (u_long*)buf);
       DrawSync(0);
       y += 8;
     }
@@ -362,11 +367,6 @@ int TitleUpdate(void *ot) {
   SPRT_16 *sprite;
   DR_MODE *dr_mode;
 #else
-#ifdef PSX
-   uint32_t tile_cvt[16*16];
-   uint32_t *subimage;
-   int x, y;
-#endif
   rect2 rect;
   dim2 sdim, ddim;
   pnt2 dloc;
@@ -408,9 +408,9 @@ int TitleUpdate(void *ot) {
         sprite = (SPRT_16*)context.cur->prims_tail;
         context.cur->prims_tail += sizeof(SPRT_16);
         SetSprt16(sprite);
-        sprite->r = 128;
-        sprite->g = 128;
-        sprite->b = 128;
+        sprite->r0 = 128;
+        sprite->g0 = 128;
+        sprite->b0 = 128;
         sprite->x0 = (cur->x_idx*16) - title->x_offs - 256;
         sprite->y0 = (cur->y_idx*16) - title->y_offs - 120;
         sprite->u0 = cur->u_idx*16;
@@ -419,7 +419,7 @@ int TitleUpdate(void *ot) {
         AddPrim(ot, (void*)sprite);
         dr_mode = (DR_MODE*)context.cur->prims_tail;
         context.cur->prims_tail += sizeof(DR_MODE);
-        *dr_mode = title->dr_modes[cur->type];
+        *dr_mode = title->dr_modes[cur->mode];
         AddPrim(ot, (void*)dr_mode);
 #else
         rect.w=16;rect.h=16;
@@ -596,7 +596,7 @@ void TitleLoadImages(timginfo *info, int x_offs, int y_offs) {
       rect.y = (uvinfo->v_idx*16)+256;
       rect.w = 8; /* color mode 1 */
       rect.h = 16;
-      LoadImage((RECT*)&rect, &tile->data);
+      LoadImage((RECT*)&rect, (u_long*)tile->data);
 #else
       uint8_t *subimage;
       subimage = &image[tileinfo->x+(tileinfo->y*1024)];
@@ -645,6 +645,9 @@ void TitleLoadEntries(int state, int flag, int count) {
   uint8_t *clut;
   char eid_str[6];
   eid_t eid;
+#ifdef PSX
+  uint16_t clut_id;
+#endif
   int i, ipal_idx, clut_idx, line_idx;
   int end;
 
@@ -678,7 +681,7 @@ void TitleLoadEntries(int state, int flag, int count) {
           line_idx++;
         }
 #ifdef PSX
-        clut_id = LoadClut(clut, line->clut_x, line->clut_y + clut_idx);
+        clut_id = LoadClut((u_long*)clut, line->clut_x, line->clut_y + clut_idx);
         title->clut_ids[i] = clut_id;
 #else
         cluts[i] = (uint16_t*)clut; /* ??? */

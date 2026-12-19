@@ -197,7 +197,7 @@ void SwMidiKill() {
   delete_fluid_settings(settings);
 }
 
-int16_t SwSepOpen(uint8_t *sep, int vab_id, int count) {
+int16_t SwSepOpen(unsigned long *sep, int vab_id, int count) {
   midi_context_t *context;
   fluid_synth_t *synth;
   fluid_player_t *player;

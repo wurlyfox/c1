@@ -95,9 +95,9 @@ static void AudioCallback(void *userdata, uint8_t *stream, size_t size) {
     if (!svoice->callback) {
       sampler = &svoice->sampler;
       SampleNext(sampler, len, buf16);
-      if (sampler->done)
-        svoice->on = 0;
     }
+    else if (svoice->sampler.done) 
+      continue;
     else { /* sampler override */
       svoice_callback_t callback;
       float amp[2], freq;
@@ -144,15 +144,17 @@ void SwAudioInit() {
 void SwAudioKill() {
   int i;
 
+  SDL_PauseAudio(1);
   for (i=0;i<24;i++) {
     SwUnloadSample(i);
   }
-  SDL_PauseAudio(1);
   SDL_CloseAudio();
 }
 
 void SwSetMVol(uint32_t vol) {
+  SDL_LockAudio();
   m_amp = (double)vol / 0x7F;  
+  SDL_UnlockAudio();
 }
 
 uint8_t pcm_buf[0x80000];
@@ -170,7 +172,6 @@ void SwLoadSample(int voice_idx, uint8_t *data, size_t size) {
   if (sampler->sample)
     SwUnloadSample(voice_idx);
   sample = (sample_t*)malloc(sizeof(sample_t)+size+sizeof(int16_t));
-  sampler->sample = sample;
   sample->len = size/sizeof(int16_t);
   sample->loop_idx = 0;
   if (loop_offs != -1) {
@@ -180,63 +181,73 @@ void SwLoadSample(int voice_idx, uint8_t *data, size_t size) {
   memcpy(sample->data, data, size);
   /* used when interpolating looping samples */
   sample->data[sample->len] = sample->data[0]; 
+  SDL_LockAudio();
+  sampler->sample = sample;
+  SDL_UnlockAudio();
 }
 
 void SwUnloadSample(int voice_idx) {
   svoice_t *svoice;
   sampler_t *sampler;
 
+  SDL_LockAudio();
   svoice = &svoices[voice_idx];
   sampler = &svoice->sampler;
-  if (sampler->sample) 
-    free(sampler->sample);
+  free(sampler->sample);
+  sampler->sample = NULL;
+  svoice->on = 0;
+  SDL_UnlockAudio();
 }
 
 void SwNoteOn(int voice_idx) {
   svoice_t *svoice;
   sampler_t *sampler;
 
+  SDL_LockAudio();
   svoice = &svoices[voice_idx]; 
-  if (!svoice->on) {
-    svoice->on = 1;
-    sampler = &svoice->sampler;
-    sampler->done = 0;
-    sampler->t = 0;
-    sampler->amp[0] = (double)svoice->vol[0] / SVOICE_VOL_BASE;
-    sampler->amp[1] = (double)svoice->vol[1] / SVOICE_VOL_BASE; 
-    sampler->freq = (double)svoice->pitch / SVOICE_PITCH_BASE;
-  }
+  svoice->on = 1;
+  sampler = &svoice->sampler;
+  sampler->done = 0;
+  sampler->t = 0;
+  sampler->amp[0] = (double)svoice->vol[0] / SVOICE_VOL_BASE;
+  sampler->amp[1] = (double)svoice->vol[1] / SVOICE_VOL_BASE; 
+  sampler->freq = (double)svoice->pitch / SVOICE_PITCH_BASE;
+  SDL_UnlockAudio();
 }
 
 void SwNoteOff(int voice_idx) {
   svoice_t *svoice;
   
+  SDL_LockAudio();
   svoice = &svoices[voice_idx];
-  if (svoice->on) {
-    svoice->on = 0;
-  }
+  svoice->on = 0;
+  SDL_UnlockAudio();
 }
 
 void SwVoiceSetVolume(int voice_idx, uint32_t voll, uint32_t volr) {
   svoice_t *svoice;
   sampler_t *sampler;
 
+  SDL_LockAudio();
   svoice = &svoices[voice_idx];
   sampler = &svoice->sampler;
   svoice->vol[0] = limit(voll,0,0x3FFF);
   svoice->vol[1] = limit(volr,0,0x3FFF);
   sampler->amp[0] = (double)svoice->vol[0] / SVOICE_VOL_BASE;
   sampler->amp[1] = (double)svoice->vol[1] / SVOICE_VOL_BASE;
+  SDL_UnlockAudio();
 }
 
 void SwVoiceSetPitch(int voice_idx, uint32_t pitch) {
   svoice_t *svoice;
   sampler_t *sampler;
 
+  SDL_LockAudio();
   svoice = &svoices[voice_idx];
   sampler = &svoice->sampler;
   svoice->pitch = pitch;
   sampler->freq = (double)svoice->pitch / SVOICE_PITCH_BASE;
+  SDL_UnlockAudio();
 }
 
 void SwGetAllKeysStatus(uint8_t *status) {
@@ -245,21 +256,25 @@ void SwGetAllKeysStatus(uint8_t *status) {
 
   for (i=0;i<24;i++) {
     svoice = &svoices[i];
-    status[i] = svoice->on;
+    status[i] = svoice->on ? (svoice->sampler.done ? SW_KEY_ON_ENV_OFF : 1) : 0;
   }
 }
 
 void SwVoiceSetCallback(int voice_idx, svoice_callback_t callback) {
   svoice_t *svoice;
 
+  SDL_LockAudio();
   svoice = &svoices[voice_idx];
   svoice->on = 1;
   svoice->callback = callback; 
+  SDL_UnlockAudio();
 }
 
 void SwVoiceSetGain(int voice_idx, float gain) {
   svoice_t *svoice;
 
+  SDL_LockAudio();
   svoice = &svoices[voice_idx];
   svoice->gain = gain; 
+  SDL_UnlockAudio();
 }

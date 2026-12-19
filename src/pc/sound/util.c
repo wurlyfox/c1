@@ -43,23 +43,24 @@ static inline void zeromem(void *dst, int size) {
 d = (t*)g; \
 g += sizeof(t)
 
-size_t ADPCMToPCM16(uint8_t *adpcm, size_t size, uint8_t *pcm, int *loop) {
+size_t ADPCMToPCM16(uint8_t *adpcm, size_t size, uint8_t *pcm,
+                    int *loop) {
   const int f0[16] ={ 0,60,115, 98,122,0,0,0,0,0,0,0,0,0,0,0 };
   const int f1[16] ={ 0, 0,-52,-55,-60,0,0,0,0,0,0,0,0,0,0,0 };
   VagLine *line;
   double s0, s1, tmp;
   int16_t *ld;
   uint8_t *start;
-  int i, j;
+  int i, j, ended;
 
   start = pcm;
   s0 = 0; s1 = 0;
+  ended = 0;
   if (loop) { *loop = -1; }
   for (i=0;i<(int)(size/sizeof(VagLine));i++) {
     Next(adpcm, VagLine, line);
-    if ((line->flags & 4) && (i>1) && loop) { 
+    if ((line->flags & 4) && loop)
       *loop = (int)(pcm - start);
-    }
     for (j=0;j<14;j++) {
       Next(pcm, int16_t, ld);
       tmp = s0*(double)f0[line->predict]+s1*(double)f1[line->predict];
@@ -74,8 +75,14 @@ size_t ADPCMToPCM16(uint8_t *adpcm, size_t size, uint8_t *pcm, int *loop) {
       s0 = (double)(*ld)+(tmp/64);
       *ld=(int16_t)s0;
     }
-    if (line->flags & 1) { break; }
+    if (line->flags & 1) {
+      ended = 1;
+      if (!(line->flags & 2) && loop)
+        *loop = -1; 
+      break;
+    }
   }
+  if (!ended && loop) { *loop = -1; }
   size = pcm - start;
   return size;
 }
@@ -98,7 +105,7 @@ size_t SeqToMid(uint8_t *seq, uint8_t *mid, size_t *seq_size) {
   MEvr *mevr; SEvr *sevr;
   MMed m;
   size_t size;
-  int type, length, i;
+  int i, type, length, dcount;
  
   type = 7;
   SeqNext(seq, SThd, sthd);
@@ -128,8 +135,12 @@ size_t SeqToMid(uint8_t *seq, uint8_t *mid, size_t *seq_size) {
   length = 0;
   while (1) { 
     if (seq[0]==0 && seq[1]==0 && seq[2]==0xFF && seq[3]==0x2F) {
-      *(mid++) = 0;
       seq++;
+    }
+    dcount = 1;
+    while (*seq & 0x80) {
+      if (++dcount > 4) { return 0; }
+      *(mid++) = *(seq++);
     }
     SeqNext(seq, SEvt, sevt);
     if (!sevt->has_status && type < 7) {
@@ -139,7 +150,7 @@ size_t SeqToMid(uint8_t *seq, uint8_t *mid, size_t *seq_size) {
       length = (type != 4 && type != 5) ? 2: 1;
       --seq;
     }
-    else if (sevt->type < 7) {
+    else if (sevt->has_status && sevt->type < 7) {
       type = sevt->type;
       MidNext(mid, MEvt, mevt);
       *mevt = *((MEvt*)sevt);
@@ -147,6 +158,7 @@ size_t SeqToMid(uint8_t *seq, uint8_t *mid, size_t *seq_size) {
     }
     else if (sevt->status == 0xFF) {
       smev = (SMev*)sevt;
+      ++seq;
       MidNext(mid, MMev, mmev);
       switch (smev->type) {
       case 0x2F:
@@ -164,12 +176,15 @@ size_t SeqToMid(uint8_t *seq, uint8_t *mid, size_t *seq_size) {
       case 0x59:
         length = sizeof(MKsg);
         break;
+      default:
+        return 0;
       }
       mmev->delta_time = smev->delta_time;
       mmev->hdr = smev->hdr;
       mmev->length = length;
       if (smev->type == 0x2F) { break; }
     }
+    else { return 0; }
     /* copy data */
     for (i=0;i<length;i++)
       *(mid++) = *(seq++);
@@ -179,7 +194,7 @@ size_t SeqToMid(uint8_t *seq, uint8_t *mid, size_t *seq_size) {
   mtrk->length = SwapEndian(length, mtrk->length);
   size = mid - (uint8_t*)mthd;
   if (seq_size)
-    *seq_size = (size_t)(seq - (uint8_t*)sthd) + 2;
+    *seq_size = (size_t)(seq - (uint8_t*)sthd) + 1;
   return size;
 }
 
@@ -213,6 +228,45 @@ typedef struct {
   VagBody *waves[16];
 } VabProg;
 
+extern double log10(double x);
+extern double log2(double x);
+extern double pow(double x, double y);
+
+static int VabAttenuation(int master, int program, int tone, double atten) {
+  double gain;
+  
+  /* multiply volumes (converted from fixed to floating point) */
+  gain = (double)master * program * tone / (127.0 * 127.0 * 127.0);
+  if (gain <= 0.0) return 1440;
+  /* SF2 attenuation is in centibels; 
+     convert to centibels and apply input attenuation;
+     limit to 1440 centibels */
+  gain = (-200.0 * log10(gain)) / atten;
+  if (gain > 1440.0) 
+    gain = 1440.0;
+  /* return rounded integer quantity */
+  return (int)(gain + 0.5);
+}
+
+static int VabRate(int rate, double time_scale, int increasing) {
+  double step, seconds;
+  
+  /* https://psx-spx.consoledev.net/soundprocessingunitspu/#envelope-operation-depending-on-shiftstepmodedirection 
+     format of rate is: hhhhhss; s = step, h = shift;
+     convert the rate to a step value in terms of
+     of units/sample, where 1 unit = 32768 */
+  step = (double)(7-(rate&3)+(!increasing))*pow(2.0,11-(rate>>2));
+  /* convert the step value to seconds
+     44100.0 samples/s * S units/sample = 44100*S units/s =>
+     1 unit / (44100.0 * S) units/s = 
+     (32768.0 / (44100.0 * S)) seconds */
+  seconds = 32768.0 / (44100.0 * step);
+  seconds *= time_scale;
+  /* convert seconds to timecents;
+     limit between -6 2/3 octaves to +10 octaves relative to 1 second */
+  return (int)limit(1200.0*log2(seconds), -12000, 8000);
+} 
+
 size_t VabToSf2(uint8_t *vab, uint8_t *sf2) {
   VabProg *prog, progs[128];
   VagBody *wave;
@@ -223,9 +277,11 @@ size_t VabToSf2(uint8_t *vab, uint8_t *sf2) {
   sfPresetBag *pbags[128], *tpbag;
   sfInst *insts[128], *tinst;
   sfInstBag *ibags[128][17], *tibag;
-  size_t size;
+  size_t size, pcm_size;
   uint32_t wave_offs;
   uint8_t *waves[255], *wave_ends[255];
+  uint32_t loop_starts[255], loop_ends[255];
+  int vag, loop;
   int i, j, prog_count, zone_count;
 
   va = (VabA*)vab;
@@ -242,7 +298,10 @@ size_t VabToSf2(uint8_t *vab, uint8_t *sf2) {
     if (prog->atr->tones == 0) { continue; }
     for (j=0;j<prog->atr->tones;j++) {
       prog->vagatr[j] = &va->vagatrs[prog_count][j];
-      prog->waves[j] = waves[prog->vagatr[j]->vag];
+      prog->waves[j] = 0;
+      vag = prog->vagatr[j]->vag;
+      if (vag > 0 && vag <= va->hdr.vs)
+        prog->waves[j] = waves[vag-1];
     }
     ++prog_count;
   }
@@ -259,9 +318,13 @@ size_t VabToSf2(uint8_t *vab, uint8_t *sf2) {
   for (i=0;i<va->hdr.vs;i++) {
     wave = waves[i];
     waves[i] = sf2;
-    sf2 += ADPCMToPCM16(wave, vb->wave_sizes[i]<<3, sf2, 0);
+    pcm_size = ADPCMToPCM16(wave, vb->wave_sizes[i]<<3, sf2, &loop);
+    loop_starts[i] = loop >= 0 ? loop / sizeof(int16_t) : 0;
+    loop_ends[i] = loop >= 0 ? pcm_size / sizeof(int16_t) : 0;
+    sf2 += pcm_size;
     wave_ends[i] = sf2;
-    sf2 += (sf2 - waves[i]) % 46;
+    zeromem(sf2, 46 * sizeof(int16_t));
+    sf2 += 46 * sizeof(int16_t);
   }
   ck2->ckSize = (sf2 - (uint8_t*)ck2) - 8;
   ck1->ckSize = (sf2 - (uint8_t*)ck1) - 8;
@@ -361,6 +424,28 @@ size_t VabToSf2(uint8_t *vab, uint8_t *sf2) {
     for (j=0;j<prog->atr->tones;j++) {
       atr = prog->vagatr[j];
       ibags[i][j]->wInstModNdx = ((sf2 - (uint8_t*)ck2) - 8) / sizeof(sfInstModList);
+      /* set multipliers for CCs that affect amplitude */
+      Sf2Next(sf2, sfInstModList, hrc.imod);
+      zeromem(hrc.imod, sizeof(sfInstModList));
+      setsfm(hrc.imod->sfModSrcOper, noteOnVel, 0, 1, 0, concave);
+      hrc.imod->sfModDestOper = initialAttenuation;
+      hrc.imod->modAmount = 480;
+      Sf2Next(sf2, sfInstModList, hrc.imod);
+      zeromem(hrc.imod, sizeof(sfInstModList));
+      setsfm(hrc.imod->sfModSrcOper, 7, 1, 1, 0, concave);
+      hrc.imod->sfModDestOper = initialAttenuation;
+      hrc.imod->modAmount = 480;
+      Sf2Next(sf2, sfInstModList, hrc.imod);
+      zeromem(hrc.imod, sizeof(sfInstModList));
+      setsfm(hrc.imod->sfModSrcOper, 11, 1, 1, 0, concave);
+      hrc.imod->sfModDestOper = initialAttenuation;
+      hrc.imod->modAmount = 480;
+      /* override FluidSynth's default wiring of velocity to filter cutoff */
+      Sf2Next(sf2, sfInstModList, hrc.imod);
+      zeromem(hrc.imod, sizeof(sfInstModList));
+      setsfm(hrc.imod->sfModSrcOper, noteOnVel, 0, 1, 0, linear);
+      setsfm(hrc.imod->sfModAmtSrcOper, noteOnVel, 0, 0, 0, _switch);
+      hrc.imod->sfModDestOper = initialFilterFc;
       /* pbmin 0-127, 127=1 octave
          1 = 12/127 semitone
          (pbmin*12)/127 = semitones
@@ -405,6 +490,12 @@ size_t VabToSf2(uint8_t *vab, uint8_t *sf2) {
       hrc.igen->sfGenOper = keyRange;
       hrc.igen->genAmount.ranges.byLo = atr->min;
       hrc.igen->genAmount.ranges.byHi = atr->max;
+      if (!va->hdr.mvol || !prog->atr->mvol || !atr->vol) {
+        Sf2Next(sf2, sfInstGenList, hrc.igen);
+        hrc.igen->sfGenOper = velRange;
+        hrc.igen->genAmount.ranges.byLo = 0;
+        hrc.igen->genAmount.ranges.byHi = 0;
+      }
       Sf2Next(sf2, sfInstGenList, hrc.igen);
       hrc.igen->sfGenOper = pan;
       hrc.igen->genAmount.shAmount = ((atr->pan-64)*500)/64;
@@ -413,7 +504,49 @@ size_t VabToSf2(uint8_t *vab, uint8_t *sf2) {
       hrc.igen->genAmount.shAmount = atr->center;
       Sf2Next(sf2, sfInstGenList, hrc.igen);
       hrc.igen->sfGenOper = fineTune;
-      hrc.igen->genAmount.shAmount = -(atr->shift*99)/127; /* is this correct? */
+      hrc.igen->genAmount.shAmount = (atr->shift*100 + 64)/128;
+      Sf2Next(sf2, sfInstGenList, hrc.igen);
+      hrc.igen->sfGenOper = initialAttenuation;
+      hrc.igen->genAmount.shAmount = VabAttenuation(va->hdr.mvol, prog->atr->mvol, atr->vol, 0.4);
+      /* approximate SPU envelope curves */
+      Sf2Next(sf2, sfInstGenList, hrc.igen);
+      hrc.igen->sfGenOper = attackVolEnv;
+      hrc.igen->genAmount.shAmount = VabRate(atr->ar, 
+        atr->a_mode ? 1.75 : 1.0, 1);
+      if (atr->sl < 15) {
+        /* atr->dr does not include the lower 2 step bits
+           unlike atr->ar, so we need to shift left by 2;
+           those bits default to 0 for decay;
+           decay time in seconds is specified in terms of a 
+           100 dB amplitude change, so scale by 11.5129 = ln(100000) */
+        Sf2Next(sf2, sfInstGenList, hrc.igen);
+        hrc.igen->sfGenOper = decayVolEnv;
+        hrc.igen->genAmount.shAmount = VabRate(atr->dr<<2,
+          11.5129, 0);
+        /* sustain level is specified in centibels;
+           sl = 15 corresponds to 0 cB (no attenuation)
+           sl = 0 cannot correspond to -inf, so it must be that
+           susVol = -200 * log10((sl + 1) / 16.0); */
+        Sf2Next(sf2, sfInstGenList, hrc.igen);
+        hrc.igen->sfGenOper = sustainVolEnv;
+        hrc.igen->genAmount.shAmount = (int)(-200.0 * log10((atr->sl + 1) / 16.0) + 0.5);
+      }
+      /* again, atr->rr does not include the lower 2 step bits;
+         SF2 specifies that this is in terms of a 100 dB
+         amplitude change, but FluidSynth internally uses a
+         96 dB amplitude change (this explains the 11.0524 vs 11.5129) */
+      Sf2Next(sf2, sfInstGenList, hrc.igen);
+      hrc.igen->sfGenOper = releaseVolEnv;
+      hrc.igen->genAmount.shAmount = VabRate(atr->rr<<2,
+        atr->r_mode ? 11.0524 : 7.9726, 0);
+      /* set sample loop mode */
+      vag = atr->vag;
+      if (vag > 0 && vag <= va->hdr.vs 
+       && loop_ends[vag-1] > loop_starts[vag-1]) {
+        Sf2Next(sf2, sfInstGenList, hrc.igen);
+        hrc.igen->sfGenOper = sampleModes;
+        hrc.igen->genAmount.shAmount = 1;
+      }
       Sf2Next(sf2, sfInstGenList, hrc.igen);
       hrc.igen->sfGenOper = sampleID;
       hrc.igen->genAmount.shAmount = atr->vag-1;
@@ -432,8 +565,8 @@ size_t VabToSf2(uint8_t *vab, uint8_t *sf2) {
     hrc.shdr->achSampleName[8] = '0'+(i%10);
     hrc.shdr->dwStart = (waves[i] - waves[0]) / sizeof(int16_t);
     hrc.shdr->dwEnd = (wave_ends[i] - waves[0]) / sizeof(int16_t); 
-    hrc.shdr->dwStartloop = hrc.shdr->dwStart;
-    hrc.shdr->dwEndloop = hrc.shdr->dwStart;
+    hrc.shdr->dwStartloop = hrc.shdr->dwStart + loop_starts[i];
+    hrc.shdr->dwEndloop = hrc.shdr->dwStart + loop_ends[i];
     hrc.shdr->dwSampleRate = 44100;
     hrc.shdr->byOriginalKey = 60;
     hrc.shdr->chCorrection = 0;

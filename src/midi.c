@@ -12,6 +12,18 @@
 #define SepSetDecrescendo SsSepSetDecrescendo
 #define SepOpen           SsSepOpen
 #define SepClose          SsSepClose
+#define VabClose          SsVabClose
+/* reimplementation of function at 0x800507EC in the original binary;
+   despite being grouped with other audio lib functions,
+   it is not present in any version of Psy-Q */
+char SpuVmSetMaxVoice(char voices) {
+  uint32_t mask;
+
+  mask = SsGetVoiceMask();
+  mask |= 0xFFFFFF & (0xFFFFFF << voices);
+  SsSetVoiceMask(mask);
+  return SsSetReservedVoice(voices);
+}
 #else
 #define SepSetVol         SwSepSetVol
 #define SepPlay           SwSepPlay
@@ -46,6 +58,7 @@ midi_seq midi_seqs[2];     /* 80056EBC */
 eid_t insts[8];            /* 8005728C */
 
 extern lid_t cur_lid;
+extern ns_struct ns;
 
 //----- (800311B0) --------------------------------------------------------
 void MidiResetSeqVol(int16_t val) {
@@ -55,7 +68,8 @@ void MidiResetSeqVol(int16_t val) {
   seq_vol = val;
   vol = (int)val >> 7;
   for (i=(seq_count>1);i<seq_count;i++) {
-    SepSetVol(sep_access_num, i, vol, vol);
+    if (sep_access_num != -1)
+      SepSetVol(sep_access_num, midi_seqs[i].num, vol, vol);
   }
 }
 
@@ -65,12 +79,14 @@ int MidiInit() {
   int i;
 
 #ifdef PSX
-  SsSetTickMode(1);
+  SsSetTickMode(SS_TICK60);
 #endif
   seq_vol = (0x3FFF * mus_vol) >> 8;
   vol = seq_vol >> 7;
-  for (i=(seq_count>1);i<seq_count;i++)
-    SepSetVol(vab_id, i, vol, vol);
+  for (i=(seq_count>1);i<seq_count;i++) {
+    if (sep_access_num != -1)
+      SepSetVol(sep_access_num, midi_seqs[i].num, vol, vol);
+  }
   cur_midi_eid = EID_NONE;
   midi_state = 0;  /* midi state initial val */
   sep_access_num = -1; /* sep access num initial val */
@@ -122,7 +138,7 @@ int MidiInit() {
     }
   }
 #ifdef PSX
-  return SpuVmSetMaxVoice(*(uint8_t*)(&max_midi_voices)); /* tentative name! */
+  return SpuVmSetMaxVoice(max_midi_voices);
 #else
   // TODO
   SwMidiInit();
@@ -167,12 +183,12 @@ static inline int MidiGetVab(entry *midi) {
   NSOpen(&header->midi, 1, 1); /* preload the midi entry itself? from midi header */
   vh = (uint8_t*)midi->items[1]; /* vab data */
   /* open new vab header (item2) for vab body at arg3, and allocate a new vab id */
-  vab_id = SsVabFakeHead(vh, -1, (dword_8005CFB0 << 16) | 0x2000);
+  vab_id = SsVabFakeHead(vh, -1, (ns.wavebank_page_count << 16) | 0x2000);
   if (vab_id == -1) /* failed to open header or allocate? */
-    exit(); /* abort */
+    exit(-1); /* abort */
   vab_id = SsVabFakeBody(vab_id); /* assign allocated vab id to vab body */
   if (vab_id == -1) /* failed to assign id? */
-    exit(); /* abort */
+    exit(-1); /* abort */
   SsStart(); /* start the sound system */
   return vab_id;
 }
@@ -234,8 +250,8 @@ int MidiOpenAndPlay(eid_t *eid) {
   entry *midi;
   midi_header *header;
   eid_t inst_eid;
-  uint8_t *sep;
   uint32_t vol;
+  unsigned long *sep;
   int i, ii, flag;
 
   if (seq2_vol) { return -1; } /* error if playback is paused and 80061914 or 80061918 */
@@ -272,7 +288,7 @@ int MidiOpenAndPlay(eid_t *eid) {
   if (vab_id == -1) { /* no vab has been loaded? */
     vab_id = MidiGetVab(midi);
   }
-  sep = midi->items[2]; /* sep data */
+  sep = (unsigned long*)midi->items[2]; /* sep data */
   sep_access_num = SepOpen(sep, vab_id, seq_count); /* open sep data */
   if (sep_access_num == -1) /* failed to open sep data? */
     exit(-1); /* abort */
@@ -327,15 +343,13 @@ int MidiKill() {
   MidiClose(sep_access_num, 1);
 
 #ifdef PSX
-  return SsEnd();
+  SsEnd();
 #else
   int i;
   for (i=0;i<16;i++)
     VabClose(i);
 #endif
-#ifdef CFLAGS_BUGFIXES
   return 0;
-#endif
 }
 
 //----- (80031964) --------------------------------------------------------
@@ -368,7 +382,7 @@ void MidiControl(midi_seq *seq, int op, uint32_t arg) {
   switch (op) {
   case 0: /* play */
     seq->state = 1; /* playing */
-    SepPlay(sep_access_num, seq->num, 1, arg);
+    SepPlay(sep_access_num, seq->num, SSPLAY_PLAY, arg);
     break;
   case 1: /* stop */
     seq->state = 2; /* stopped */

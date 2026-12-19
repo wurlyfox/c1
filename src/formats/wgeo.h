@@ -7,6 +7,9 @@
 
 typedef texinfo2 wgeo_texinfo;
 
+#define wgeo_texinfo(wh, idx) \
+  ((wgeo_texinfo*)(&((uint32_t*)(wh)->texinfos)[idx]))
+
 typedef struct {
   int32_t trans_x;
   int32_t trans_y;

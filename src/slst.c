@@ -23,10 +23,10 @@ int SlstInit() {
   size = sizeof(poly_id_list) + poly_id_count*sizeof(poly_id);
   poly_id_buf1 = malloc(size); /* gp[0xAF] */
   if (!poly_id_buf1) { return ERROR_MALLOC_FAILED; }
-  poly_id_buf1->len = 0;
+  poly_id_buf1->type = 0;
   poly_id_buf2 = malloc(size); /* gp[0xB0] */
   if (!poly_id_buf2) { return ERROR_MALLOC_FAILED; }
-  poly_id_buf2->len = 0;
+  poly_id_buf2->type = 0;
   next_poly_ids = poly_id_buf1; /* gp[0xC1] */
   return SUCCESS;
 }
@@ -49,7 +49,8 @@ poly_id_list *SlstUpdate(slst_item *item, poly_id_list *src, poly_id_list *dst, 
   }
   else {
     dst->len = item->length;
-    RMemCpy(item->poly_ids, dst->ids, dst->len);
+    if (dst->len)
+      RMemcpy(item->poly_ids, dst->ids, dst->len);
   }
   return dst;
 }

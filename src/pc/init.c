@@ -9,6 +9,7 @@
 #include "ns.h"
 #include "math.h"
 #include "pad.h"
+#include "pc/init.h"
 #include "pc/gfx/gl.h"
 #include "pc/time.h"
 
@@ -46,6 +47,7 @@ void SDLInit() {
 void SDLKill() {
 #ifdef CFLAGS_EXTENSIONS
   ImGui_ImplSDL2_Shutdown();
+  igDestroyContext(0);
 #endif
   SDL_GL_DeleteContext(ogl_context);
   SDL_DestroyWindow(window);
@@ -128,7 +130,7 @@ int init() {
   gl_callbacks callbacks;
   int i;
 
-  PadInit(2); /* initialize 2 joypad structs */
+  PadSetup(2); /* initialize 2 joypad structs */
   SetTicksElapsed(0);
   SDLInit();
   callbacks.pre_update = SDLUpdate;
@@ -147,7 +149,7 @@ int init() {
   return SUCCESS;
 }
 
-int _kill() {
+int kill() {
   GLKill();
   SDLKill();
   return 0;

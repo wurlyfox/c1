@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-19
+
+- added assets importer
+- added level warp view
+- added April 08 1996 prototype levels support
+- added PS1 build support
+- fixed audio playback issues (corrected pitch and note volumes)
+
 ## 2026-11-19
 
 - added fullscreen support

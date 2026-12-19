@@ -1,2 +1,1 @@
-Copy each of the asset files (.NSD/.NSF) on the Crash Bandicoot game disc from its respective `/S*` directory into this directory. Then rename each file from the uppercase format `S00000%%.NS[F,D]` format to the lowercase format `s00000%%.ns[f,d]`.
-
+Import a retail Crash Bandicoot disc image using the in-game asset importer, or manually copy the asset files (.NSD/.NSF) from the disc's S0-S3 directories into this directory and rename them from uppercase S00000%%.NS[F,D] to lowercase s00000%%.ns[f,d].
