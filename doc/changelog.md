@@ -1,6 +1,7 @@
 # Changelog
 
-## 2026-12-18
+## 2026-12-19
+
 - added assets importer
 - added level warp view
 - added April 08 1996 prototype levels support
