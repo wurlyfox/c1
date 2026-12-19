@@ -6,7 +6,7 @@
 #include "formats/gool.h"
 
 #define ITEM_SIZE_MAX \
-  (PAGE_SIZE - sizeof(uint32_t)*4 - offsetof(page, entry_offsets) - sizeof(entry))
+  (PAGE_SIZE - sizeof(uint32_t)*4 - offsetof(page, entry_offsets) - ENTRY_HEADER_SIZE)
 
 typedef struct {
   lid_t lid;

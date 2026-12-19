@@ -386,12 +386,12 @@ int NSEntryLayoutValidate(const page *pg, const entry *en, size_t size) {
   size_t i, offset;
 
   (void)pg;
-  if (size < sizeof(entry))
+  if (size < ENTRY_HEADER_SIZE)
     return 0;
   if (!NSEntryValidate(en))
     return 0;
   /* offset of the first item */
-  offset = sizeof(entry) + (en->item_count + 1) * sizeof(uint32_t);
+  offset = ENTRY_HEADER_SIZE + (en->item_count + 1) * sizeof(uint32_t);
   if (offset > size) return 0;
   /* if any offset is out of order, or exceeds the given size,
      return 0 */
@@ -1044,7 +1044,7 @@ int NSAppendPage(nsd *nsd, uint8_t **nsf, page **pg) {
   (*pg)->pgid = (page_idx << 1) | 1;
   (*pg)->type = 0;
   (*pg)->entry_count = 0;
-  (*pg)->entry_offsets[0] = sizeof(entry) + sizeof(uint32_t);
+  (*pg)->entry_offsets[0] = ENTRY_HEADER_SIZE + sizeof(uint32_t);
   nsd->page_count++;
   return 1;
 }
@@ -1118,7 +1118,7 @@ int NSEntryRelocate(nsd *nsd, uint8_t **nsf, page **pg, entry **en,
   size_t page_offset, entry_offset;
   int res;
 
-  if (size > PAGE_SIZE - sizeof(entry) - 2 * sizeof(uint32_t))
+  if (size > PAGE_SIZE - ENTRY_HEADER_SIZE - 2 * sizeof(uint32_t))
     return 0;
   src = (*pg);
   /* try to find a suitable target page for the resized entry */

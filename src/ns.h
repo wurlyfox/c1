@@ -10,8 +10,9 @@
 typedef uint32_t eid_t;
 
 /* entry */
-#define MAGIC_ENTRY     0x100FFFF
-#define ENTRY_ITEMS_MAX 256
+#define MAGIC_ENTRY       0x100FFFF
+#define ENTRY_HEADER_SIZE offsetof(entry, item_offsets)
+#define ENTRY_ITEMS_MAX   256
 
 typedef struct _entry {
   uint32_t magic;
